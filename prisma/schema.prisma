@@ -1,0 +1,88 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ==========================================
+// CONFIGURAÇÕES DO SISTEMA (ADMIN)
+// ==========================================
+
+model Empresa {
+  id            Int            @id @default(autoincrement())
+  nome          String
+  cnpj          String         @unique
+  numeroWpp     String
+  plano         String
+  ativa         Boolean        @default(true)
+  criadoEm      DateTime       @default(now())
+  
+  // Relacionamentos (Uma empresa tem muitos usuários, números e departamentos)
+  usuarios      Usuario[]
+  numeros       NumeroWpp[]
+  departamentos Departamento[]
+}
+
+model Usuario {
+  id         Int      @id @default(autoincrement())
+  nome       String
+  email      String   @unique
+  senha      String   // Senha criptografada
+  status     String   @default("Ativo")
+  
+  empresaId  Int
+  empresa    Empresa  @relation(fields: [empresaId], references: [id])
+}
+
+model NumeroWpp {
+  id         Int      @id @default(autoincrement())
+  numero     String   @unique
+  provedor   String   // ex: "API Oficial Meta", "Evolution API"
+  status     String   // ex: "Conectado", "Aguardando QR"
+  
+  empresaId  Int
+  empresa    Empresa  @relation(fields: [empresaId], references: [id])
+}
+
+model Departamento {
+  id         Int      @id @default(autoincrement())
+  nome       String
+  
+  empresaId  Int
+  empresa    Empresa  @relation(fields: [empresaId], references: [id])
+}
+
+// ==========================================
+// CHAT E OMNICHANNEL
+// ==========================================
+
+model Contato {
+  id                Int        @id @default(autoincrement())
+  nome              String
+  telefone          String     @unique
+  isBot             Boolean    @default(false)
+  statusAtendimento String     // ex: "fila", "ativo", "finalizado"
+  
+  mensagens         Mensagem[]
+}
+
+model Mensagem {
+  id         Int      @id @default(autoincrement())
+  texto      String
+  autor      String
+  isOperador Boolean
+  criadoEm   DateTime @default(now())
+
+  contatoId  Int
+  contato    Contato  @relation(fields: [contatoId], references: [id])
+}
+model ChatInterno {
+  id             Int      @id @default(autoincrement())
+  texto          String
+  remetenteId    Int      // Operador que enviou
+  destinatarioId Int      // Operador que recebeu
+  criadoEm       DateTime @default(now())
+}
