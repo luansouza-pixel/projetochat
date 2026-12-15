@@ -105,3 +105,14 @@ export async function limparArquivos(agora: Date): Promise<{ removidos: number }
   }
   return { removidos };
 }
+
+const INTERVALO_LIMPEZA_MS = 3600 * 1000;
+
+/** Limpeza de hora em hora (uma por processo). Chamado por instrumentation.ts. */
+export function iniciarLimpezaArquivos() {
+  const global = globalThis as unknown as { __limpezaArquivos?: NodeJS.Timeout };
+  if (global.__limpezaArquivos) return;
+  global.__limpezaArquivos = setInterval(() => {
+    limparArquivos(new Date()).catch((erro) => console.error('[arquivos] falha na limpeza', (erro as Error).message));
+  }, INTERVALO_LIMPEZA_MS);
+}
