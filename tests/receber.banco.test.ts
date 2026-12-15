@@ -1,4 +1,8 @@
+import { existsSync, mkdtempSync, readdirSync } from 'fs';
+import { tmpdir } from 'os';
+import path from 'path';
 import { beforeEach, describe, expect, test, vi } from 'vitest';
+import { lerArquivo } from '../lib/arquivos/armazenamento';
 import { hashCodigo } from '../lib/acesso/codigo';
 import { TEXTOS_ACESSO } from '../lib/acesso/textos';
 import { cifrar } from '../lib/cripto';
@@ -7,7 +11,7 @@ import { chaveTelefone } from '../lib/telefone';
 import { opcoesFila, processarFila } from '../lib/whatsapp/fila';
 import type { ProvedorWhatsApp } from '../lib/whatsapp/provedor';
 import { aplicarStatus, receberMensagem } from '../lib/whatsapp/receber';
-import { textoDaSaida, type ConteudoSaida, type MensagemEntrada } from '../lib/whatsapp/tipos';
+import { textoDaSaida, type ConteudoSaida, type MensagemEntrada, type MidiaEntrada } from '../lib/whatsapp/tipos';
 import handlerRegistrarWebhook from '../pages/api/canais/[id]/webhook';
 import handlerWebhook from '../pages/api/webhooks/whatsapp/[token]';
 import { chamarRota, criarEmpresaTeste, limparBanco, SEGREDO_WEBHOOK_TESTE, sessaoAdmin } from './banco';
@@ -372,5 +376,101 @@ describe('canal por QR Code (WhatsApp comum de teste)', () => {
     await receberMensagem(canal, msg(COMO_WHATSAPP_ENTREGA, 'oi'), agora, provedorFalso().provedor);
     const conversa = await prisma.conversa.findFirstOrThrow();
     expect(conversa.status).toBe('FILA');
+  });
+});
+
+describe('mídia e localização recebidas', () => {
+  const jpg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 9, 9, 9]);
+  let pasta: string;
+
+  beforeEach(() => {
+    pasta = mkdtempSync(path.join(tmpdir(), 'arquivos-'));
+    process.env.PASTA_ARQUIVOS = pasta;
+  });
+
+  /** Provedor que conta os downloads; `falhar` simula a 360dialog fora do ar */
+  function provedorComMidia(falhar = false) {
+    const baixadas: MidiaEntrada[] = [];
+    const provedor: ProvedorWhatsApp = {
+      async enviar() {
+        return { wamid: `wamid.out.${Math.random()}` };
+      },
+      async baixarMidia(midia) {
+        baixadas.push(midia);
+        if (falhar) throw new Error('fora do ar');
+        return { dados: jpg, mime: 'image/jpeg' };
+      },
+    };
+    return { baixadas, provedor };
+  }
+
+  const foto = (de: string, wamid?: string) =>
+    msg(de, 'peça', { tipo: 'midia', midia: { tipo: 'imagem', id: 'MID1', mime: 'image/jpeg' }, ...(wamid ? { wamid } : {}) });
+  const arquivosNoDisco = () => (existsSync(pasta) ? readdirSync(pasta, { recursive: true }).length : 0);
+
+  test('autorizado: baixa, guarda e liga o arquivo à mensagem', async () => {
+    const { canal, empresaId } = await setup();
+    await cadastrar(empresaId, { ativadoEm: agora });
+    const { baixadas, provedor } = provedorComMidia();
+    await receberMensagem(canal, foto(CADASTRADO), agora, provedor);
+
+    expect(baixadas).toHaveLength(1);
+    const m = await prisma.mensagem.findFirstOrThrow({ where: { direcao: 'ENTRADA' }, include: { arquivo: true } });
+    expect(m).toMatchObject({ tipo: 'imagem', texto: 'peça' });
+    expect(m.arquivo).toMatchObject({ empresaId, mime: 'image/jpeg', nome: 'imagem.jpg', enviadoPorId: null });
+    expect((await lerArquivo(m.arquivo!)).equals(jpg)).toBe(true);
+  });
+
+  test('não autorizado na 360dialog: recusa como sempre, nada é baixado nem guardado', async () => {
+    const { canal } = await setup();
+    const { baixadas, provedor } = provedorComMidia();
+    await receberMensagem(canal, foto('5521977776666'), agora, provedor);
+    expect(baixadas).toHaveLength(0);
+    expect(await prisma.arquivo.count()).toBe(0);
+    expect(arquivosNoDisco()).toBe(0);
+  });
+
+  test('não cadastrado no canal QR: nada baixado, nada gravado', async () => {
+    const { canal } = await setup();
+    const qr = await prisma.canal.update({ where: { id: canal.id }, data: { provedor: 'WHATSAPP_QRCODE' } });
+    const { baixadas, provedor } = provedorComMidia();
+    await receberMensagem(qr, foto('5521977776666'), agora, provedor);
+    expect(baixadas).toHaveLength(0);
+    expect(await prisma.mensagem.count()).toBe(0);
+    expect(await prisma.arquivo.count()).toBe(0);
+    expect(arquivosNoDisco()).toBe(0);
+  });
+
+  test('download falhou: mensagem fica com o marcador, sem arquivo, e o atendimento segue', async () => {
+    const { canal, empresaId } = await setup();
+    await cadastrar(empresaId, { ativadoEm: agora });
+    const { provedor } = provedorComMidia(true);
+    const erro = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    await receberMensagem(canal, msg(CADASTRADO, '[imagem]', { tipo: 'midia', midia: { tipo: 'imagem', id: 'X' } }), agora, provedor);
+    erro.mockRestore();
+    const m = await prisma.mensagem.findFirstOrThrow({ where: { direcao: 'ENTRADA' } });
+    expect(m).toMatchObject({ tipo: 'imagem', texto: '[imagem]', arquivoId: null });
+    expect(await prisma.conversa.count()).toBe(1);
+    expect(await prisma.arquivo.count()).toBe(0);
+  });
+
+  test('localização: grava tipo, texto de resumo e coordenadas', async () => {
+    const { canal, empresaId } = await setup();
+    await cadastrar(empresaId, { ativadoEm: agora });
+    const { provedor } = provedorComMidia();
+    await receberMensagem(canal, msg(CADASTRADO, undefined, { tipo: 'localizacao', localizacao: { latitude: -23.5, longitude: -46.6, nome: 'Obra' } }), agora, provedor);
+    const m = await prisma.mensagem.findFirstOrThrow({ where: { direcao: 'ENTRADA' } });
+    expect(m).toMatchObject({ tipo: 'localizacao', texto: '📍 Obra' });
+    expect(m.conteudo).toEqual({ tipo: 'localizacao', localizacao: { latitude: -23.5, longitude: -46.6, nome: 'Obra' } });
+  });
+
+  test('mesmo evento duas vezes: um só download', async () => {
+    const { canal, empresaId } = await setup();
+    await cadastrar(empresaId, { ativadoEm: agora });
+    const { baixadas, provedor } = provedorComMidia();
+    await receberMensagem(canal, foto(CADASTRADO, 'wamid.repetido'), agora, provedor);
+    await receberMensagem(canal, foto(CADASTRADO, 'wamid.repetido'), agora, provedor);
+    expect(baixadas).toHaveLength(1);
+    expect(await prisma.arquivo.count()).toBe(1);
   });
 });

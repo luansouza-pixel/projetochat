@@ -1,5 +1,6 @@
 import type { Canal, Prisma, StatusMensagem } from '@prisma/client';
 import { decidirAcesso } from '../acesso/decidir';
+import { salvarArquivo } from '../arquivos/armazenamento';
 import { TEXTOS_ACESSO } from '../acesso/textos';
 import { gerarProtocolo, registrarEventoSistema } from '../conversas';
 import { executarFluxo, fluxoDoCanal } from '../fluxo/executar';
@@ -7,7 +8,7 @@ import { prisma } from '../prisma';
 import { chaveTelefone } from '../telefone';
 import { enfileirar } from './fila';
 import type { ProvedorWhatsApp } from './provedor';
-import type { MensagemEntrada, StatusEntrega } from './tipos';
+import { textoDaEntrada, type MensagemEntrada, type StatusEntrega } from './tipos';
 
 // Recebimento de mensagens do WhatsApp com controle de acesso.
 // Nenhuma informação de negócio sai para quem não está autorizado: o não autorizado recebe
@@ -75,7 +76,7 @@ async function processarRecebida(canal: Canal, msg: MensagemEntrada, agora: Date
     return;
   }
 
-  const conversaId = await gravarEntrada(canal, autorizado, msg, agora);
+  const conversaId = await gravarEntrada(canal, autorizado, msg, agora, provedor);
   if (conversaId === null) return; // mensagem repetida gravada por outra requisição em paralelo
 
   const decisao = decidirAcesso(
@@ -194,12 +195,42 @@ async function recusar(
   }
 }
 
+const EXTENSOES: Record<string, string> = {
+  'image/jpeg': 'jpg',
+  'image/png': 'png',
+  'image/webp': 'webp',
+  'video/mp4': 'mp4',
+  'audio/ogg': 'ogg',
+  'audio/mpeg': 'mp3',
+  'audio/mp4': 'm4a',
+  'audio/aac': 'aac',
+  'application/pdf': 'pdf',
+};
+
+/**
+ * Baixa e guarda a mídia de um remetente JÁ AUTORIZADO. Falha no download não impede o atendimento:
+ * a mensagem fica com o marcador ([imagem]) e sem arquivo.
+ */
+async function guardarMidia(empresaId: number, msg: MensagemEntrada, provedor: ProvedorWhatsApp): Promise<number | null> {
+  if (msg.tipo !== 'midia' || !msg.midia) return null;
+  try {
+    const { dados, mime } = await provedor.baixarMidia(msg.midia);
+    const nome = msg.midia.nome || `${msg.midia.tipo}.${EXTENSOES[mime] ?? 'bin'}`;
+    const arquivo = await salvarArquivo({ empresaId, dados, nome, mime, enviadoPorId: null });
+    return arquivo.id;
+  } catch (erro) {
+    console.error('[receber] mídia indisponível', msg.wamid, (erro as Error).message);
+    return null;
+  }
+}
+
 /** Grava a mensagem recebida na conversa aberta do contato (ou abre uma). Devolve null se o wamid já existia. */
 async function gravarEntrada(
   canal: Canal,
   autorizado: { nome: string; filialId: number | null },
   msg: MensagemEntrada,
   agora: Date,
+  provedor: ProvedorWhatsApp,
 ): Promise<number | null> {
   const contato = await prisma.contato.upsert({
     where: { empresaId_telefone: { empresaId: canal.empresaId, telefone: msg.de } },
@@ -223,7 +254,9 @@ async function gravarEntrada(
       },
     }));
 
-  const texto = msg.texto ?? '';
+  const texto = textoDaEntrada(msg);
+  const arquivoId = await guardarMidia(canal.empresaId, msg, provedor);
+  const tipo = msg.tipo === 'midia' && msg.midia ? msg.midia.tipo : msg.tipo;
   try {
     await prisma.$transaction([
       prisma.mensagem.create({
@@ -231,8 +264,10 @@ async function gravarEntrada(
           conversaId: conversa.id,
           direcao: 'ENTRADA',
           origem: 'CONTATO',
-          tipo: msg.tipo,
+          tipo,
           texto,
+          arquivoId,
+          ...(msg.tipo === 'localizacao' && msg.localizacao ? { conteudo: { tipo: 'localizacao', localizacao: msg.localizacao } } : {}),
           externoId: msg.wamid,
           status: 'RECEBIDA',
           criadoEm: agora,
@@ -244,6 +279,7 @@ async function gravarEntrada(
       }),
     ]);
   } catch (erro) {
+    // Arquivo baixado para uma mensagem que não foi gravada: sai na limpeza (solto há mais de 24h)
     if ((erro as { code?: string }).code === 'P2002') return null;
     throw erro;
   }
