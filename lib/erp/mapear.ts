@@ -1,0 +1,195 @@
+import { configPadrao, ErroErp, type ConfigErp, type ProdutoErp, type TabelaPreco } from './tipos';
+
+// Funções puras da integração com o ERP: leitura da configuração, limpeza do texto buscado,
+// conversão da resposta (REST ou Sankhya) em ProdutoErp e o texto enviado no WhatsApp.
+
+const CODIGO_TABELA = /^[A-Z0-9_]{1,20}$/;
+
+/** Lê um caminho com pontos (a.b.0.c) dentro de um objeto; vazio devolve o próprio objeto */
+export function pegarCaminho(obj: unknown, caminho: string): unknown {
+  if (!caminho.trim()) return obj;
+  let atual: unknown = obj;
+  for (const parte of caminho.split('.').map((p) => p.trim()).filter(Boolean)) {
+    if (atual === null || typeof atual !== 'object') return undefined;
+    if (!Object.prototype.hasOwnProperty.call(atual, parte)) return undefined;
+    atual = (atual as Record<string, unknown>)[parte];
+  }
+  return atual;
+}
+
+/** Número do ERP: aceita 189.9, "189.90", "189,90", "1.234,56" e "R$ 1.234,56" */
+export function lerNumero(valor: unknown): number | null {
+  if (typeof valor === 'number') return Number.isFinite(valor) ? valor : null;
+  if (typeof valor !== 'string') return null;
+  let t = valor.replace(/[^\d,.-]/g, '');
+  if (!t || !/\d/.test(t)) return null;
+  if (t.includes(',')) t = t.replace(/\./g, '').replace(',', '.');
+  else if ((t.match(/\./g) || []).length > 1) t = t.replace(/\./g, '');
+  const n = Number(t);
+  return Number.isFinite(n) ? n : null;
+}
+
+function textoOuNulo(valor: unknown): string | null {
+  if (valor === null || valor === undefined) return null;
+  const t = String(valor).trim();
+  return t || null;
+}
+
+/** Texto procurado: sem espaços sobrando, até 60 caracteres. Vazio é erro. */
+export function limparBusca(texto: string): string {
+  const t = texto.replace(/\s+/g, ' ').trim().slice(0, 60);
+  if (!t) throw new ErroErp('Informe o código ou o nome do produto.');
+  return t;
+}
+
+/**
+ * Texto procurado para entrar numa consulta SQL: só letras, números, espaço e - . / , em maiúsculas.
+ * Aspas e qualquer outro símbolo são retirados — o texto nunca fecha a string do SQL.
+ */
+export function buscaParaSql(texto: string): string {
+  const t = limparBusca(texto)
+    .normalize('NFD')
+    .replace(/[̀-ͯ]/g, '')
+    .toUpperCase()
+    .replace(/[^A-Z0-9 \-./]/g, '')
+    .trim();
+  if (!/[A-Z0-9]/.test(t)) throw new ErroErp('Use letras e números para buscar o produto.');
+  return t;
+}
+
+export function lerTipo(valor: unknown): 'SANKHYA' | 'REST' {
+  if (valor === 'SANKHYA' || valor === 'REST') return valor;
+  throw new ErroErp('Tipo de integração inválido.');
+}
+
+const cortar = (v: unknown, max: number, padrao: string) => (typeof v === 'string' ? v.slice(0, max) : padrao);
+
+/** Configuração gravada (ou enviada pela tela) completada com os valores padrão e validada */
+export function lerConfig(valor: unknown): ConfigErp {
+  const padrao = configPadrao();
+  const v = (valor && typeof valor === 'object' ? valor : {}) as Partial<ConfigErp>;
+
+  let tabelas: TabelaPreco[] = padrao.tabelas;
+  if (Array.isArray(v.tabelas)) {
+    tabelas = v.tabelas
+      .filter((t) => t && typeof t === 'object')
+      .map((t) => ({ codigo: String(t.codigo ?? '').trim().toUpperCase(), nome: String(t.nome ?? '').trim().slice(0, 40) }));
+    if (!tabelas.length) throw new ErroErp('Cadastre pelo menos uma tabela de preço.');
+    if (tabelas.length > 10) throw new ErroErp('No máximo 10 tabelas de preço.');
+    const vistos = new Set<string>();
+    for (const t of tabelas) {
+      if (!CODIGO_TABELA.test(t.codigo)) throw new ErroErp(`Código de tabela inválido: "${t.codigo}" (use letras, números e _).`);
+      if (vistos.has(t.codigo)) throw new ErroErp(`Tabela de preço repetida: ${t.codigo}.`);
+      if (!t.nome) t.nome = t.codigo;
+      vistos.add(t.codigo);
+    }
+  }
+
+  const r = (v.rest ?? {}) as Partial<ConfigErp['rest']>;
+  const campos = (r.campos ?? {}) as Partial<ConfigErp['rest']['campos']>;
+  const precos: Record<string, string> = {};
+  for (const t of tabelas) precos[t.codigo] = cortar(r.precos?.[t.codigo], 200, padrao.rest.precos[t.codigo] ?? '');
+  const autenticacoes = ['nenhuma', 'bearer', 'basic', 'cabecalho'] as const;
+
+  const s = (v.sankhya ?? {}) as Partial<ConfigErp['sankhya']>;
+  const modos = ['gateway', 'oauth', 'direto'] as const;
+
+  const inteiro = (x: unknown, min: number, max: number, padraoN: number) => {
+    const n = Number(x);
+    return Number.isInteger(n) ? Math.min(max, Math.max(min, n)) : padraoN;
+  };
+
+  return {
+    tabelas,
+    cacheMinutos: inteiro(v.cacheMinutos, 0, 60, padrao.cacheMinutos),
+    maxResultados: inteiro(v.maxResultados, 1, 10, padrao.maxResultados),
+    rest: {
+      url: cortar(r.url, 500, '').trim(),
+      metodo: r.metodo === 'POST' ? 'POST' : 'GET',
+      corpo: cortar(r.corpo, 2000, ''),
+      autenticacao: autenticacoes.includes(r.autenticacao as never) ? (r.autenticacao as ConfigErp['rest']['autenticacao']) : 'nenhuma',
+      cabecalhoNome: cortar(r.cabecalhoNome, 60, padrao.rest.cabecalhoNome).trim(),
+      caminhoLista: cortar(r.caminhoLista, 200, '').trim(),
+      campos: {
+        codigo: cortar(campos.codigo, 200, padrao.rest.campos.codigo).trim(),
+        nome: cortar(campos.nome, 200, padrao.rest.campos.nome).trim(),
+        unidade: cortar(campos.unidade, 200, '').trim(),
+        estoque: cortar(campos.estoque, 200, padrao.rest.campos.estoque).trim(),
+      },
+      precos,
+    },
+    sankhya: {
+      modo: modos.includes(s.modo as never) ? (s.modo as ConfigErp['sankhya']['modo']) : 'gateway',
+      url: cortar(s.url, 500, '').trim(),
+      sql: cortar(s.sql, 10000, padrao.sankhya.sql),
+    },
+  };
+}
+
+/** Itens da resposta REST → produtos, pelo mapeamento da tela */
+export function mapearRest(resposta: unknown, config: ConfigErp): ProdutoErp[] {
+  const lista = pegarCaminho(resposta, config.rest.caminhoLista);
+  if (!Array.isArray(lista)) {
+    throw new ErroErp(
+      config.rest.caminhoLista
+        ? `A resposta não tem uma lista em "${config.rest.caminhoLista}".`
+        : 'A resposta não é uma lista. Informe o caminho até a lista de produtos (ex.: data.itens).',
+    );
+  }
+  const { campos, precos } = config.rest;
+  return lista.flatMap((item): ProdutoErp[] => {
+    const codigo = textoOuNulo(pegarCaminho(item, campos.codigo));
+    if (!codigo) return [];
+    const p: ProdutoErp = {
+      codigo,
+      nome: textoOuNulo(pegarCaminho(item, campos.nome)) ?? codigo,
+      unidade: campos.unidade ? textoOuNulo(pegarCaminho(item, campos.unidade)) : null,
+      estoque: lerNumero(pegarCaminho(item, campos.estoque)),
+      precos: {},
+    };
+    for (const t of config.tabelas) p.precos[t.codigo] = precos[t.codigo] ? lerNumero(pegarCaminho(item, precos[t.codigo])) : null;
+    return [p];
+  });
+}
+
+/** Linhas do DbExplorerSP.executeQuery → produtos, pelos nomes das colunas */
+export function mapearSankhya(colunas: string[], linhas: unknown[][], config: ConfigErp): ProdutoErp[] {
+  const indice = new Map(colunas.map((c, i) => [c.trim().toUpperCase(), i]));
+  if (!indice.has('CODIGO')) throw new ErroErp('A consulta precisa devolver a coluna CODIGO (use "AS CODIGO").');
+  const valor = (linha: unknown[], coluna: string) => {
+    const i = indice.get(coluna);
+    return i === undefined ? undefined : linha[i];
+  };
+  return linhas.flatMap((linha): ProdutoErp[] => {
+    const codigo = textoOuNulo(valor(linha, 'CODIGO'));
+    if (!codigo) return [];
+    const p: ProdutoErp = {
+      codigo,
+      nome: textoOuNulo(valor(linha, 'NOME')) ?? codigo,
+      unidade: textoOuNulo(valor(linha, 'UNIDADE')),
+      estoque: lerNumero(valor(linha, 'ESTOQUE')),
+      precos: {},
+    };
+    for (const t of config.tabelas) p.precos[t.codigo] = lerNumero(valor(linha, `PRECO_${t.codigo}`));
+    return [p];
+  });
+}
+
+const moeda = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' });
+const quantidade = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 3 });
+
+export const formatarMoeda = (n: number) => moeda.format(n).replace(/ /g, ' ');
+export const formatarQuantidade = (n: number) => quantidade.format(n);
+
+/** Texto do WhatsApp com os produtos encontrados, mostrando o preço de uma tabela */
+export function textoProdutos(produtos: ProdutoErp[], tabela: TabelaPreco, busca: string): string {
+  if (!produtos.length) return `Não encontrei produto para "${busca}". Confira o código ou tente outra parte do nome.`;
+  const linhas = produtos.map((p) => {
+    const unidade = p.unidade ? ` / ${p.unidade}` : '';
+    const preco = p.precos[tabela.codigo];
+    const estoque = p.estoque === null ? 'consulte' : p.estoque > 0 ? `${formatarQuantidade(p.estoque)}${p.unidade ? ` ${p.unidade}` : ''}` : 'sem estoque';
+    return [`*${p.codigo} - ${p.nome}*`, `Preço (${tabela.nome}): ${preco === null || preco === undefined ? 'sem preço nesta tabela' : `${formatarMoeda(preco)}${unidade}`}`, `Disponível: ${estoque}`].join('\n');
+  });
+  const titulo = produtos.length === 1 ? 'Encontrei este produto:' : `Encontrei ${produtos.length} produtos:`;
+  return `${titulo}\n\n${linhas.join('\n\n')}`;
+}

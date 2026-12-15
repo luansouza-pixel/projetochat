@@ -1,0 +1,60 @@
+import { beforeEach, expect, test } from 'vitest';
+import { prisma } from '../lib/prisma';
+import handlerAutorizado from '../pages/api/autorizados/[id]';
+import { autorizarNumero, chamarRota, criarEmpresaTeste, limparBanco, sessaoAdmin } from './banco';
+
+beforeEach(limparBanco);
+
+/** Número ativado com uma conversa aberta na fila. O WhatsApp entregou sem o nono dígito. */
+async function cenario() {
+  const { empresaId, canalId } = await criarEmpresaTeste();
+  const autorizado = await autorizarNumero(empresaId, '5511988887777', 'ativado');
+  const contato = await prisma.contato.create({ data: { empresaId, nome: 'Instalador', telefone: '551188887777' } });
+  const conversa = await prisma.conversa.create({
+    data: { empresaId, canalId, contatoId: contato.id, protocolo: `P-${Math.random()}`, status: 'FILA' },
+  });
+  const { token } = await sessaoAdmin(empresaId);
+  return { autorizado, conversa, token, id: String(autorizado.id) };
+}
+
+const statusDa = async (conversaId: number) => (await prisma.conversa.findUniqueOrThrow({ where: { id: conversaId } })).status;
+const notaDa = async (conversaId: number) =>
+  (await prisma.mensagem.findFirst({ where: { conversaId, origem: 'SISTEMA' }, orderBy: { id: 'desc' } }))?.texto ?? '';
+
+type RespostaEdicao = { autorizado: { situacao: string; telefone: string }; codigo?: string };
+
+test('desativar encerra as conversas abertas do número', async () => {
+  const { conversa, token, id } = await cenario();
+  const r = await chamarRota(handlerAutorizado, { metodo: 'PUT', query: { id }, corpo: { ativo: false }, token });
+  expect(r.status).toBe(200);
+  expect(await statusDa(conversa.id)).toBe('FINALIZADO');
+  expect(await notaDa(conversa.id)).toContain('desativado');
+});
+
+test('novo código encerra as conversas abertas e tira a ativação', async () => {
+  const { autorizado, conversa, token, id } = await cenario();
+  const r = await chamarRota(handlerAutorizado, { metodo: 'POST', query: { id, acao: 'novo-codigo' }, token });
+  expect(r.status).toBe(200);
+  expect(await statusDa(conversa.id)).toBe('FINALIZADO');
+  expect((await prisma.numeroAutorizado.findUniqueOrThrow({ where: { id: autorizado.id } })).ativadoEm).toBeNull();
+});
+
+test('trocar o telefone tira a ativação e devolve um código novo', async () => {
+  const { conversa, token, id } = await cenario();
+  const r = await chamarRota(handlerAutorizado, { metodo: 'PUT', query: { id }, corpo: { telefone: '(11) 97777-6666' }, token });
+  expect(r.status).toBe(200);
+  const corpo = r.corpo as RespostaEdicao;
+  expect(corpo.codigo).toMatch(/^\d{6}$/);
+  expect(corpo.autorizado).toMatchObject({ telefone: '5511977776666', situacao: 'AGUARDANDO_CODIGO' });
+  expect(await statusDa(conversa.id)).toBe('FINALIZADO');
+});
+
+test('editar só o nome mantém a ativação e a conversa', async () => {
+  const { conversa, token, id } = await cenario();
+  const r = await chamarRota(handlerAutorizado, { metodo: 'PUT', query: { id }, corpo: { nome: 'Outro nome' }, token });
+  expect(r.status).toBe(200);
+  const corpo = r.corpo as RespostaEdicao;
+  expect(corpo.codigo).toBeUndefined();
+  expect(corpo.autorizado.situacao).toBe('ATIVO');
+  expect(await statusDa(conversa.id)).toBe('FILA');
+});

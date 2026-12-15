@@ -1,0 +1,49 @@
+{
+  "name": "futurechat-desktop",
+  "productName": "FutureChat",
+  "version": "1.0.0",
+  "description": "Aplicativo desktop do painel FutureChat",
+  "main": "main.js",
+  "private": true,
+  "allowScripts": {
+    "electron": true
+  },
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --win zip --publish never",
+    "dist:instalador": "electron-builder --win nsis --publish never"
+  },
+  "build": {
+    "appId": "com.futurechat.desktop",
+    "productName": "FutureChat",
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "config-padrao.json",
+      "paginas/**",
+      "build/icon.png",
+      "build/icon.ico"
+    ],
+    "win": {
+      "target": "zip",
+      "icon": "build/icon.ico",
+      "artifactName": "FutureChat-Windows.${ext}"
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "FutureChat",
+      "artifactName": "FutureChat-Windows.${ext}"
+    }
+  },
+  "devDependencies": {
+    "electron": "^45.7.0",
+    "electron-builder": "^26.18.0"
+  }
+}

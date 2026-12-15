@@ -1,42 +1,57 @@
-import type { NextApiRequest, NextApiResponse } from 'next';
+import { randomBytes } from 'crypto';
+import { auditar, exigir, exigirSuperAdmin, rota, somenteDigitos, texto } from '../../lib/api';
 import { prisma } from '../../lib/prisma';
+import { PERFIS_PADRAO } from '../../lib/permissoes';
 
-export default async function handler(req: NextApiRequest, res: NextApiResponse) {
-  // MÉTODO GET: Busca todas as empresas no banco
-  if (req.method === 'GET') {
-    try {
-      const empresas = await prisma.empresa.findMany({
-        orderBy: { criadoEm: 'desc' }, // Traz as mais recentes primeiro
+export default rota({
+  // Super admin vê todas; demais usuários só a própria empresa.
+  GET: {
+    permissao: 'config.empresa',
+    executar: async (_req, ctx) => {
+      const where = ctx.usuario.superAdmin ? {} : { id: ctx.empresaId ?? -1 };
+      return prisma.empresa.findMany({
+        where,
+        orderBy: { criadoEm: 'desc' },
+        include: { _count: { select: { filiais: true, canais: true, usuarios: true } } },
       });
-      return res.status(200).json(empresas);
-    } catch (error) {
-      console.error(error);
-      return res.status(500).json({ erro: 'Erro ao buscar empresas' });
-    }
-  }
+    },
+  },
 
-  // MÉTODO POST: Cria uma nova empresa no banco
-  if (req.method === 'POST') {
-    try {
-      const { nome, cnpj, numeroWpp, plano } = req.body;
+  // Cria empresa com filial matriz, perfis padrão e (opcional) o primeiro número.
+  POST: {
+    executar: async (req, ctx, res) => {
+      exigirSuperAdmin(ctx);
+      exigir(ctx, 'config.empresa');
+      const nome = texto(req.body?.nome, { obrigatorio: true, max: 150, nome: 'Nome' });
+      const cnpj = somenteDigitos(texto(req.body?.cnpj, { obrigatorio: true, max: 30, nome: 'CNPJ' }));
+      const plano = texto(req.body?.plano, { max: 60 }) || 'FutureChat Pro';
+      const numeroWpp = somenteDigitos(texto(req.body?.numeroWpp, { max: 30 }) || '');
 
-      const novaEmpresa = await prisma.empresa.create({
-        data: {
-          nome,
-          cnpj,
-          numeroWpp,
-          plano,
-          ativa: true,
-        },
+      const empresa = await prisma.$transaction(async (tx) => {
+        const nova = await tx.empresa.create({ data: { nome, cnpj, plano } });
+        const matriz = await tx.filial.create({
+          data: { empresaId: nova.id, nome: `${nome} - Matriz`, codigo: 'MATRIZ', matriz: true, cnpj },
+        });
+        await tx.perfil.createMany({
+          data: PERFIS_PADRAO.map((p) => ({ ...p, empresaId: nova.id, padrao: true })),
+        });
+        if (numeroWpp) {
+          await tx.canal.create({
+            data: {
+              empresaId: nova.id,
+              filialId: matriz.id,
+              nome: 'WhatsApp principal',
+              numero: numeroWpp,
+              webhookToken: randomBytes(24).toString('base64url'),
+            },
+          });
+        }
+        return nova;
       });
-      return res.status(201).json(novaEmpresa);
-    } catch (error) {
-      console.error(error);
-      return res.status(500).json({ erro: 'Erro ao criar a empresa. Verifique se o CNPJ já existe.' });
-    }
-  }
 
-  // Se tentar acessar com outro método (PUT, DELETE), bloqueia
-  res.setHeader('Allow', ['GET', 'POST']);
-  res.status(405).end(`Método ${req.method} Não Permitido`);
-}
+      auditar(req, ctx, 'criar', 'empresa', empresa.id, { nome, cnpj });
+      res.status(201);
+      return empresa;
+    },
+  },
+});

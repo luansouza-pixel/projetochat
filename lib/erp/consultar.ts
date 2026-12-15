@@ -1,0 +1,106 @@
+import type { Prisma, TipoIntegracaoErp } from '@prisma/client';
+import { cifrar, decifrar } from '../cripto';
+import { prisma } from '../prisma';
+import { limparBusca, lerConfig } from './mapear';
+import { consultarRest } from './rest';
+import { consultarSankhya } from './sankhya';
+import { CHAVES_CREDENCIAIS_ERP, ErroErp, type ConfigErp, type CredenciaisErp, type ResultadoConsulta } from './tipos';
+
+// Ponto único de consulta ao ERP (tela de estoque, fluxo do bot, simulador, botão "Testar").
+// Ao vivo, com cache curto por empresa + texto buscado para não sobrecarregar o ERP.
+
+type Entrada = { quando: number; resultado: ResultadoConsulta };
+const g = globalThis as unknown as { __cacheErp?: Map<string, Entrada> };
+const cache = (g.__cacheErp ??= new Map());
+const MAX_CACHE = 500;
+
+export function limparCacheErp(empresaId: number) {
+  for (const chave of cache.keys()) if (chave.startsWith(`${empresaId}:`)) cache.delete(chave);
+}
+
+/** Credenciais gravadas → valores em claro (só no servidor) */
+export function decifrarCredenciais(valor: unknown): CredenciaisErp {
+  const r: CredenciaisErp = {};
+  if (!valor || typeof valor !== 'object') return r;
+  for (const chave of CHAVES_CREDENCIAIS_ERP) {
+    const v = (valor as Record<string, unknown>)[chave];
+    if (typeof v === 'string' && v) r[chave] = decifrar(v);
+  }
+  return r;
+}
+
+/** Mescla as credenciais da tela com as gravadas: vazio mantém, "-" apaga, o resto é cifrado */
+export function mesclarCredenciaisErp(atual: unknown, novas: unknown): Record<string, string> {
+  const base: Record<string, string> = {};
+  if (atual && typeof atual === 'object') {
+    for (const chave of CHAVES_CREDENCIAIS_ERP) {
+      const v = (atual as Record<string, unknown>)[chave];
+      if (typeof v === 'string' && v) base[chave] = v;
+    }
+  }
+  if (novas && typeof novas === 'object') {
+    for (const chave of CHAVES_CREDENCIAIS_ERP) {
+      const v = (novas as Record<string, unknown>)[chave];
+      if (typeof v !== 'string' || !v.trim()) continue;
+      if (v.trim() === '-') delete base[chave];
+      else base[chave] = cifrar(v.trim());
+    }
+  }
+  return base;
+}
+
+export async function executarConsulta(
+  empresaId: number,
+  tipo: TipoIntegracaoErp,
+  config: ConfigErp,
+  cred: CredenciaisErp,
+  busca: string,
+): Promise<ResultadoConsulta> {
+  const texto = limparBusca(busca);
+  const r = tipo === 'SANKHYA' ? await consultarSankhya(empresaId, config, cred, texto) : await consultarRest(config, cred, texto);
+  return { ...r, produtos: r.produtos.slice(0, config.maxResultados) };
+}
+
+/**
+ * Consulta o ERP configurado da empresa. Lança ErroErp com mensagem para o usuário
+ * (integração desligada, ERP fora do ar, mapeamento errado...).
+ */
+export async function consultarErp(empresaId: number, busca: string, opcoes: { semCache?: boolean } = {}): Promise<ResultadoConsulta & { config: ConfigErp }> {
+  const integracao = await prisma.integracaoErp.findUnique({ where: { empresaId } });
+  if (!integracao || !integracao.ativo) throw new ErroErp('A integração com o ERP não está ligada (Configurações → Integração ERP).');
+  const config = lerConfig(integracao.config);
+  const texto = limparBusca(busca);
+
+  const chave = `${empresaId}:${texto.toUpperCase()}`;
+  const guardado = cache.get(chave);
+  if (!opcoes.semCache && guardado && config.cacheMinutos > 0 && Date.now() - guardado.quando < config.cacheMinutos * 60000) {
+    return { ...guardado.resultado, doCache: true, config };
+  }
+
+  try {
+    const resultado = await executarConsulta(empresaId, integracao.tipo, config, decifrarCredenciais(integracao.credenciais), texto);
+    if (cache.size >= MAX_CACHE) cache.delete(cache.keys().next().value!);
+    cache.set(chave, { quando: Date.now(), resultado });
+    if (integracao.ultimoErro) await prisma.integracaoErp.update({ where: { empresaId }, data: { ultimoErro: null } });
+    return { ...resultado, config };
+  } catch (e) {
+    const mensagem = e instanceof ErroErp ? e.message : `Falha inesperada na consulta ao ERP: ${(e as Error).message}`;
+    await prisma.integracaoErp.update({ where: { empresaId }, data: { ultimoErro: mensagem.slice(0, 500) } }).catch(() => {});
+    throw e instanceof ErroErp ? e : new ErroErp(mensagem);
+  }
+}
+
+/** Configuração da empresa para a tela (sem segredos) */
+export async function integracaoPublica(empresaId: number) {
+  const i = await prisma.integracaoErp.findUnique({ where: { empresaId } });
+  const credenciais = (i?.credenciais ?? {}) as Prisma.JsonObject;
+  return {
+    tipo: i?.tipo ?? 'REST',
+    ativo: i?.ativo ?? false,
+    config: lerConfig(i?.config),
+    credenciaisPreenchidas: CHAVES_CREDENCIAIS_ERP.filter((c) => typeof credenciais[c] === 'string' && Boolean(credenciais[c])),
+    ultimoTesteEm: i?.ultimoTesteEm ?? null,
+    ultimoErro: i?.ultimoErro ?? null,
+    atualizadoEm: i?.atualizadoEm ?? null,
+  };
+}

@@ -12,6 +12,9 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
+    // App desktop (Electron, CommonJS) e banco local têm projeto próprio
+    "desktop/**",
+    ".banco-local/**",
   ]),
 ]);
 

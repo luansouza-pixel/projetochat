@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'unsafe-inline'; img-src 'self'">
+  <title>Configurar servidor</title>
+  <style>
+    body { margin: 0; padding: 28px; background: #F4F6F9; font-family: 'Segoe UI', system-ui, sans-serif; color: #0F172A; }
+    h1 { font-size: 18px; margin: 0 0 6px; }
+    p { color: #64748B; font-size: 13px; line-height: 1.5; margin: 0 0 18px; }
+    label { font-size: 12px; font-weight: 600; color: #64748B; }
+    input { width: 100%; box-sizing: border-box; margin-top: 4px; padding: 11px 12px; border: 1px solid #E2E8F0; border-radius: 8px; font-size: 14px; outline: none; background: #FFF; }
+    input:focus { border-color: #007AFF; }
+    .erro { color: #FF453A; font-size: 12px; min-height: 18px; margin: 6px 0 12px; }
+    button { width: 100%; padding: 12px; border: none; border-radius: 10px; background: #007AFF; color: #FFF; font-weight: 700; font-size: 14px; cursor: pointer; }
+  </style>
+</head>
+<body>
+  <h1>Endereço do servidor</h1>
+  <p>Informe o endereço do painel FutureChat da sua empresa (ex: https://atendimento.suaempresa.com.br).</p>
+  <form id="form">
+    <label for="servidor">Servidor</label>
+    <input id="servidor" type="text" placeholder="https://" autofocus required>
+    <div class="erro" id="erro"></div>
+    <button type="submit">Salvar e conectar</button>
+  </form>
+  <script src="configurar.js"></script>
+</body>
+</html>

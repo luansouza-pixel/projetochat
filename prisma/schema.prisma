@@ -7,82 +7,623 @@ datasource db {
   url      = env("DATABASE_URL")
 }
 
-// ==========================================
-// CONFIGURAÇÕES DO SISTEMA (ADMIN)
-// ==========================================
+// =====================================================================
+// MULTIEMPRESA
+// Empresa = cliente da plataforma (tenant). Tudo abaixo pertence a uma
+// empresa e toda consulta da API é filtrada por empresaId.
+// =====================================================================
 
 model Empresa {
-  id            Int            @id @default(autoincrement())
-  nome          String
-  cnpj          String         @unique
-  numeroWpp     String
-  plano         String
-  ativa         Boolean        @default(true)
-  criadoEm      DateTime       @default(now())
-  
-  // Relacionamentos (Uma empresa tem muitos usuários, números e departamentos)
-  usuarios      Usuario[]
-  numeros       NumeroWpp[]
-  departamentos Departamento[]
+  id           Int      @id @default(autoincrement())
+  nome         String
+  cnpj         String   @unique
+  plano        String   @default("FutureChat Pro")
+  ativa        Boolean  @default(true)
+  criadoEm     DateTime @default(now())
+  atualizadoEm DateTime @updatedAt
+
+  filiais          Filial[]
+  canais           Canal[]
+  usuarios         Usuario[]
+  perfis           Perfil[]
+  departamentos    Departamento[]
+  contatos         Contato[]
+  conversas        Conversa[]
+  fluxos           Fluxo[]
+  respostasRapidas RespostaRapida[]
+  mensagensInternas MensagemInterna[]
+  categorias       Categoria[]
+  produtos         Produto[]
+  pedidos          Pedido[]
+  chavesApi        ChaveApi[]
+  sincronizacoes   Sincronizacao[]
+  auditoria        Auditoria[]
+  autorizados      NumeroAutorizado[]
+  configBot        ConfigBot?
+  eventosBot       EventoBot[]
+  integracaoErp    IntegracaoErp?
+}
+
+model Filial {
+  id           Int      @id @default(autoincrement())
+  empresaId    Int
+  nome         String
+  /// Código usado pela aplicação secundária para identificar a filial (ex: código do ERP)
+  codigo       String
+  cnpj         String?
+  cidade       String?
+  uf           String?
+  endereco     String?
+  matriz       Boolean  @default(false)
+  ativa        Boolean  @default(true)
+  criadoEm     DateTime @default(now())
+
+  empresa   Empresa         @relation(fields: [empresaId], references: [id], onDelete: Cascade)
+  canais    Canal[]
+  usuarios  UsuarioFilial[]
+  conversas Conversa[]
+  estoques  Estoque[]
+  pedidos   Pedido[]
+  autorizados NumeroAutorizado[]
+
+  @@unique([empresaId, codigo])
+}
+
+enum ProvedorCanal {
+  DIALOG360
+  META_CLOUD
+  OUTRO
+  /// WhatsApp comum conectado por QR Code (Baileys) — só testes, exige WHATSAPP_QRCODE=1
+  WHATSAPP_QRCODE
+}
+
+enum StatusCanal {
+  CONECTADO
+  DESCONECTADO
+  PENDENTE
+  ERRO
+}
+
+/// Número de WhatsApp (ou outro canal) ligado a uma empresa/filial
+model Canal {
+  id           Int           @id @default(autoincrement())
+  empresaId    Int
+  filialId     Int?
+  nome         String
+  numero       String        @unique
+  provedor     ProvedorCanal @default(DIALOG360)
+  status       StatusCanal   @default(PENDENTE)
+  /// Credenciais do provedor (API key 360dialog, phone_number_id Meta...). Nunca é devolvido ao front.
+  credenciais  Json          @default("{}")
+  /// Token aleatório usado na URL do webhook para identificar o canal
+  webhookToken String        @unique
+  fluxoId      Int?
+  ativo        Boolean       @default(true)
+  criadoEm     DateTime      @default(now())
+
+  empresa   Empresa    @relation(fields: [empresaId], references: [id], onDelete: Cascade)
+  filial    Filial?    @relation(fields: [filialId], references: [id], onDelete: SetNull)
+  fluxo     Fluxo?     @relation(fields: [fluxoId], references: [id], onDelete: SetNull)
+  conversas Conversa[]
+}
+
+// =====================================================================
+// USUÁRIOS, PERFIS E PERMISSÕES
+// =====================================================================
+
+/// Perfil de acesso (Administrador, Supervisor, Operador...). Permissões ficam em lib/permissoes.ts
+model Perfil {
+  id         Int      @id @default(autoincrement())
+  empresaId  Int
+  nome       String
+  descricao  String?
+  permissoes String[]
+  /// Perfis padrão criados com a empresa (não podem ser apagados)
+  padrao     Boolean  @default(false)
+
+  empresa  Empresa   @relation(fields: [empresaId], references: [id], onDelete: Cascade)
+  usuarios Usuario[]
+
+  @@unique([empresaId, nome])
 }
 
 model Usuario {
-  id         Int      @id @default(autoincrement())
-  nome       String
-  email      String   @unique
-  senha      String   // Senha criptografada
-  status     String   @default("Ativo")
-  
-  empresaId  Int
-  empresa    Empresa  @relation(fields: [empresaId], references: [id])
+  id           Int       @id @default(autoincrement())
+  /// null apenas para o super administrador da plataforma
+  empresaId    Int?
+  perfilId     Int?
+  nome         String
+  email        String    @unique
+  senhaHash    String
+  ativo        Boolean   @default(true)
+  /// Dono da plataforma: vê e administra todas as empresas
+  superAdmin   Boolean   @default(false)
+  /// Se verdadeiro, acessa todas as filiais da empresa; senão só as de UsuarioFilial
+  todasFiliais Boolean   @default(true)
+  ultimoAcesso DateTime?
+  criadoEm     DateTime  @default(now())
+
+  empresa         Empresa?              @relation(fields: [empresaId], references: [id], onDelete: Cascade)
+  perfil          Perfil?               @relation(fields: [perfilId], references: [id], onDelete: SetNull)
+  filiais         UsuarioFilial[]
+  departamentos   UsuarioDepartamento[]
+  sessoes         Sessao[]
+  conversas       Conversa[]
+  mensagens       Mensagem[]
+  internasEnviadas  MensagemInterna[]   @relation("InternaRemetente")
+  internasRecebidas MensagemInterna[]   @relation("InternaDestinatario")
+  auditoria       Auditoria[]
+  autorizados     NumeroAutorizado[]
 }
 
-model NumeroWpp {
-  id         Int      @id @default(autoincrement())
-  numero     String   @unique
-  provedor   String   // ex: "API Oficial Meta", "Evolution API"
-  status     String   // ex: "Conectado", "Aguardando QR"
-  
-  empresaId  Int
-  empresa    Empresa  @relation(fields: [empresaId], references: [id])
+model UsuarioFilial {
+  usuarioId Int
+  filialId  Int
+
+  usuario Usuario @relation(fields: [usuarioId], references: [id], onDelete: Cascade)
+  filial  Filial  @relation(fields: [filialId], references: [id], onDelete: Cascade)
+
+  @@id([usuarioId, filialId])
 }
 
 model Departamento {
-  id         Int      @id @default(autoincrement())
-  nome       String
-  
-  empresaId  Int
-  empresa    Empresa  @relation(fields: [empresaId], references: [id])
+  id        Int     @id @default(autoincrement())
+  empresaId Int
+  nome      String
+  ativo     Boolean @default(true)
+
+  empresa   Empresa               @relation(fields: [empresaId], references: [id], onDelete: Cascade)
+  usuarios  UsuarioDepartamento[]
+  conversas Conversa[]
+  configsBot ConfigBot[]
+
+  @@unique([empresaId, nome])
 }
 
-// ==========================================
-// CHAT E OMNICHANNEL
-// ==========================================
+model UsuarioDepartamento {
+  usuarioId      Int
+  departamentoId Int
+
+  usuario      Usuario      @relation(fields: [usuarioId], references: [id], onDelete: Cascade)
+  departamento Departamento @relation(fields: [departamentoId], references: [id], onDelete: Cascade)
+
+  @@id([usuarioId, departamentoId])
+}
+
+/// Sessão de login. O id é o hash SHA-256 do token guardado no cookie.
+model Sessao {
+  id        String   @id
+  usuarioId Int
+  /// Empresa em uso nesta sessão (o super admin pode alternar)
+  empresaId Int?
+  expiraEm  DateTime
+  criadoEm  DateTime @default(now())
+  ip        String?
+  userAgent String?
+
+  usuario Usuario @relation(fields: [usuarioId], references: [id], onDelete: Cascade)
+
+  @@index([usuarioId])
+}
+
+// =====================================================================
+// ATENDIMENTO (OMNICHANNEL)
+// =====================================================================
 
 model Contato {
-  id                Int        @id @default(autoincrement())
-  nome              String
-  telefone          String     @unique
-  isBot             Boolean    @default(false)
-  statusAtendimento String     // ex: "fila", "ativo", "finalizado"
-  
-  mensagens         Mensagem[]
+  id        Int      @id @default(autoincrement())
+  empresaId Int
+  nome      String
+  telefone  String
+  email     String?
+  documento String?
+  empresaContato String?
+  notas     String?
+  tags      String[]
+  criadoEm  DateTime @default(now())
+
+  empresa   Empresa    @relation(fields: [empresaId], references: [id], onDelete: Cascade)
+  conversas Conversa[]
+  pedidos   Pedido[]
+
+  @@unique([empresaId, telefone])
+}
+
+enum StatusConversa {
+  BOT
+  FILA
+  ATIVO
+  FINALIZADO
+}
+
+/// Um atendimento (protocolo). Um contato tem várias conversas ao longo do tempo.
+model Conversa {
+  id               Int            @id @default(autoincrement())
+  empresaId        Int
+  filialId         Int?
+  canalId          Int?
+  contatoId        Int
+  departamentoId   Int?
+  operadorId       Int?
+  protocolo        String         @unique
+  status           StatusConversa @default(FILA)
+  /// Estado do fluxo do bot (EstadoFluxo em lib/fluxo/tipos.ts)
+  fluxoEstado      Json?
+  naoLidas         Int            @default(0)
+  resumo           String?
+  ultimaMensagem   String?
+  ultimaMensagemEm DateTime       @default(now())
+  abertaEm         DateTime       @default(now())
+  assumidaEm       DateTime?
+  finalizadaEm     DateTime?
+
+  empresa      Empresa       @relation(fields: [empresaId], references: [id], onDelete: Cascade)
+  filial       Filial?       @relation(fields: [filialId], references: [id], onDelete: SetNull)
+  canal        Canal?        @relation(fields: [canalId], references: [id], onDelete: SetNull)
+  contato      Contato       @relation(fields: [contatoId], references: [id], onDelete: Cascade)
+  departamento Departamento? @relation(fields: [departamentoId], references: [id], onDelete: SetNull)
+  operador     Usuario?      @relation(fields: [operadorId], references: [id], onDelete: SetNull)
+  mensagens    Mensagem[]
+  pedidos      Pedido[]
+
+  @@index([empresaId, status, ultimaMensagemEm])
+  @@index([contatoId])
+}
+
+enum DirecaoMensagem {
+  ENTRADA
+  SAIDA
+}
+
+enum OrigemMensagem {
+  CONTATO
+  OPERADOR
+  BOT
+  IA
+  SISTEMA
+}
+
+enum StatusMensagem {
+  PENDENTE
+  /// Reservada por um processador da fila de saída (evita envio duplicado)
+  ENVIANDO
+  ENVIADA
+  ENTREGUE
+  LIDA
+  ERRO
+  RECEBIDA
 }
 
 model Mensagem {
+  id         Int             @id @default(autoincrement())
+  conversaId Int
+  direcao    DirecaoMensagem
+  origem     OrigemMensagem
+  /// texto, imagem, audio, video, documento, localizacao, template...
+  tipo       String          @default("texto")
+  texto      String?
+  midiaUrl   String?
+  autorId    Int?
+  /// Nota interna: visível só para a equipe, não vai ao cliente
+  interna    Boolean         @default(false)
+  /// ID da mensagem no provedor (wamid), usado para atualizar status de entrega
+  externoId  String?         @unique
+  status     StatusMensagem  @default(PENDENTE)
+  erro       String?
+  /// Fila de saída: quantas tentativas de envio falharam e quando tentar de novo
+  tentativas         Int       @default(0)
+  proximaTentativaEm DateTime?
+  enviandoDesde      DateTime?
+  /// Conteúdo estruturado para o provedor (ConteudoSaida em lib/whatsapp/tipos.ts)
+  conteudo   Json?
+  criadoEm   DateTime        @default(now())
+
+  conversa Conversa @relation(fields: [conversaId], references: [id], onDelete: Cascade)
+  autor    Usuario? @relation(fields: [autorId], references: [id], onDelete: SetNull)
+
+  @@index([conversaId, criadoEm])
+  @@index([status, proximaTentativaEm])
+}
+
+model MensagemInterna {
+  id             Int      @id @default(autoincrement())
+  empresaId      Int
+  remetenteId    Int
+  destinatarioId Int
+  texto          String
+  lida           Boolean  @default(false)
+  criadoEm       DateTime @default(now())
+
+  empresa      Empresa @relation(fields: [empresaId], references: [id], onDelete: Cascade)
+  remetente    Usuario @relation("InternaRemetente", fields: [remetenteId], references: [id], onDelete: Cascade)
+  destinatario Usuario @relation("InternaDestinatario", fields: [destinatarioId], references: [id], onDelete: Cascade)
+
+  @@index([empresaId, remetenteId, destinatarioId])
+}
+
+model RespostaRapida {
+  id        Int    @id @default(autoincrement())
+  empresaId Int
+  atalho    String
+  texto     String
+
+  empresa Empresa @relation(fields: [empresaId], references: [id], onDelete: Cascade)
+
+  @@unique([empresaId, atalho])
+}
+
+/// Fluxo do bot montado no builder próprio. definicao = { nos: [...], ligacoes: [...] }
+model Fluxo {
+  id           Int      @id @default(autoincrement())
+  empresaId    Int
+  nome         String
+  descricao    String?
+  ativo        Boolean  @default(true)
+  /// Versão publicada (é a que roda no WhatsApp) — formato em lib/fluxo/tipos.ts
+  definicao    Json     @default("{}")
+  /// Versão em edição no painel; vira `definicao` ao publicar
+  rascunho     Json?
+  versao       Int      @default(1)
+  /// null = nunca publicado (o fluxo não roda)
+  publicadoEm  DateTime?
+  atualizadoEm DateTime @updatedAt
+
+  empresa Empresa @relation(fields: [empresaId], references: [id], onDelete: Cascade)
+  canais  Canal[]
+}
+
+// =====================================================================
+// ACESSO PELO WHATSAPP (instaladores / clientes autorizados)
+// Só números cadastrados aqui recebem informações do ERP pelo bot.
+// =====================================================================
+
+enum TipoAutorizado {
+  INSTALADOR
+  CLIENTE
+}
+
+model NumeroAutorizado {
+  id               Int            @id @default(autoincrement())
+  empresaId        Int
+  /// Só dígitos, com DDI (5511988887777)
+  telefone         String
+  /// Chave de comparação (sem o nono dígito de celulares BR) — ver lib/telefone.ts
+  telefoneChave    String
+  nome             String
+  tipo             TipoAutorizado @default(INSTALADOR)
+  /// Código do parceiro no Sankhya (CODPARC)
+  codParc          Int?
+  vendedorId       Int?
+  filialId         Int?
+  observacao       String?
+  ativo            Boolean        @default(true)
+  /// Preenchido quando o número enviou o código de ativação (ou foi importado já ativado)
+  ativadoEm        DateTime?
+  /// HMAC do código de ativação pendente (lib/acesso/codigo.ts). Nunca é devolvido ao front.
+  codigoHash       String?
+  codigoExpiraEm   DateTime?
+  tentativasCodigo Int            @default(0)
+  criadoEm         DateTime       @default(now())
+  atualizadoEm     DateTime       @updatedAt
+
+  empresa  Empresa     @relation(fields: [empresaId], references: [id], onDelete: Cascade)
+  vendedor Usuario?    @relation(fields: [vendedorId], references: [id], onDelete: SetNull)
+  filial   Filial?     @relation(fields: [filialId], references: [id], onDelete: SetNull)
+  eventos  EventoBot[]
+
+  @@unique([empresaId, telefoneChave])
+}
+
+/// Configuração do bot por empresa
+model ConfigBot {
+  id                   Int     @id @default(autoincrement())
+  empresaId            Int     @unique
+  exigirCodigoAtivacao Boolean @default(true)
+  diasValidadeCodigo   Int     @default(7)
+  /// Departamento que recebe os contatos autorizados
+  departamentoPadraoId Int?
+
+  empresa            Empresa       @relation(fields: [empresaId], references: [id], onDelete: Cascade)
+  departamentoPadrao Departamento? @relation(fields: [departamentoPadraoId], references: [id], onDelete: SetNull)
+}
+
+/// Eventos do bot para auditoria e BI (acesso negado, código, consultas, orçamentos...)
+model EventoBot {
+  id                 Int      @id @default(autoincrement())
+  empresaId          Int
+  telefoneChave      String
+  numeroAutorizadoId Int?
+  tipo               String
+  dados              Json?
+  criadoEm           DateTime @default(now())
+
+  empresa          Empresa           @relation(fields: [empresaId], references: [id], onDelete: Cascade)
+  numeroAutorizado NumeroAutorizado? @relation(fields: [numeroAutorizadoId], references: [id], onDelete: SetNull)
+
+  @@index([empresaId, criadoEm])
+  @@index([empresaId, telefoneChave, tipo, criadoEm])
+}
+
+// =====================================================================
+// INTEGRAÇÃO COM O ERP (consulta ao vivo de produto, estoque e preços)
+// =====================================================================
+
+enum TipoIntegracaoErp {
+  /// Sankhya: login no gateway/servidor e consulta SQL (DbExplorerSP.executeQuery)
+  SANKHYA
+  /// API REST qualquer que devolve JSON; os campos são mapeados na tela
+  REST
+}
+
+/// Uma por empresa. Usada pela tela de estoque, pelo passo "Consulta de produto" do fluxo e pelo simulador.
+model IntegracaoErp {
+  id            Int               @id @default(autoincrement())
+  empresaId     Int               @unique
+  tipo          TipoIntegracaoErp @default(REST)
+  ativo         Boolean           @default(false)
+  /// Parâmetros sem segredo (URL, SQL, mapeamento de campos, tabelas de preço) — ConfigErp em lib/erp/tipos.ts
+  config        Json              @default("{}")
+  /// Segredos cifrados (lib/cripto.ts), um por chave. Nunca voltam ao front.
+  credenciais   Json              @default("{}")
+  ultimoTesteEm DateTime?
+  ultimoErro    String?
+  atualizadoEm  DateTime          @updatedAt
+
+  empresa Empresa @relation(fields: [empresaId], references: [id], onDelete: Cascade)
+}
+
+// =====================================================================
+// E-COMMERCE / CATÁLOGO
+// Produtos e estoque são atualizados pela aplicação secundária via API
+// (/api/integracao/...) autenticada por ChaveApi.
+// =====================================================================
+
+model Categoria {
+  id        Int     @id @default(autoincrement())
+  empresaId Int
+  nome      String
+  paiId     Int?
+
+  empresa  Empresa     @relation(fields: [empresaId], references: [id], onDelete: Cascade)
+  pai      Categoria?  @relation("CategoriaPai", fields: [paiId], references: [id], onDelete: SetNull)
+  filhas   Categoria[] @relation("CategoriaPai")
+  produtos Produto[]
+
+  @@unique([empresaId, nome])
+}
+
+model Produto {
+  id           Int      @id @default(autoincrement())
+  empresaId    Int
+  categoriaId  Int?
+  sku          String
+  codigoBarras String?
+  nome         String
+  descricao    String?
+  unidade      String   @default("UN")
+  preco        Decimal  @db.Decimal(12, 2)
+  precoPromo   Decimal? @db.Decimal(12, 2)
+  imagemUrl    String?
+  ativo        Boolean  @default(true)
+  atualizadoEm DateTime @updatedAt
+  criadoEm     DateTime @default(now())
+
+  empresa   Empresa      @relation(fields: [empresaId], references: [id], onDelete: Cascade)
+  categoria Categoria?   @relation(fields: [categoriaId], references: [id], onDelete: SetNull)
+  estoques  Estoque[]
+  itens     PedidoItem[]
+
+  @@unique([empresaId, sku])
+  @@index([empresaId, nome])
+}
+
+/// Saldo do produto por filial
+model Estoque {
+  produtoId    Int
+  filialId     Int
+  quantidade   Decimal  @db.Decimal(12, 3)
+  /// Reservado por pedidos em aberto
+  reservado    Decimal  @default(0) @db.Decimal(12, 3)
+  atualizadoEm DateTime @updatedAt
+
+  produto Produto @relation(fields: [produtoId], references: [id], onDelete: Cascade)
+  filial  Filial  @relation(fields: [filialId], references: [id], onDelete: Cascade)
+
+  @@id([produtoId, filialId])
+}
+
+enum StatusPedido {
+  ABERTO
+  CONFIRMADO
+  PAGO
+  SEPARACAO
+  ENVIADO
+  ENTREGUE
+  CANCELADO
+}
+
+model Pedido {
+  id         Int          @id @default(autoincrement())
+  empresaId  Int
+  filialId   Int?
+  contatoId  Int
+  conversaId Int?
+  numero     String       @unique
+  status     StatusPedido @default(ABERTO)
+  total      Decimal      @db.Decimal(12, 2)
+  observacao String?
+  criadoEm   DateTime     @default(now())
+  atualizadoEm DateTime   @updatedAt
+
+  empresa  Empresa      @relation(fields: [empresaId], references: [id], onDelete: Cascade)
+  filial   Filial?      @relation(fields: [filialId], references: [id], onDelete: SetNull)
+  contato  Contato      @relation(fields: [contatoId], references: [id], onDelete: Cascade)
+  conversa Conversa?    @relation(fields: [conversaId], references: [id], onDelete: SetNull)
+  itens    PedidoItem[]
+}
+
+model PedidoItem {
+  id         Int     @id @default(autoincrement())
+  pedidoId   Int
+  produtoId  Int
+  quantidade Decimal @db.Decimal(12, 3)
+  precoUnit  Decimal @db.Decimal(12, 2)
+
+  pedido  Pedido  @relation(fields: [pedidoId], references: [id], onDelete: Cascade)
+  produto Produto @relation(fields: [produtoId], references: [id], onDelete: Restrict)
+}
+
+// =====================================================================
+// INTEGRAÇÕES, SINCRONIZAÇÃO E AUDITORIA
+// =====================================================================
+
+/// Chave de API para sistemas externos (aplicação secundária de estoque, ERP...)
+model ChaveApi {
+  id        Int       @id @default(autoincrement())
+  empresaId Int
+  nome      String
+  /// Primeiros caracteres da chave, para identificação na tela
+  prefixo   String
+  /// SHA-256 da chave completa
+  hash      String    @unique
+  escopos   String[]
+  ativa     Boolean   @default(true)
+  ultimoUso DateTime?
+  criadoEm  DateTime  @default(now())
+
+  empresa Empresa @relation(fields: [empresaId], references: [id], onDelete: Cascade)
+}
+
+/// Registro de cada carga recebida da aplicação secundária (para conferência)
+model Sincronizacao {
   id         Int      @id @default(autoincrement())
-  texto      String
-  autor      String
-  isOperador Boolean
+  empresaId  Int
+  origem     String
+  tipo       String
+  recebidos  Int
+  aceitos    Int
+  rejeitados Int
+  erros      Json     @default("[]")
   criadoEm   DateTime @default(now())
 
-  contatoId  Int
-  contato    Contato  @relation(fields: [contatoId], references: [id])
+  empresa Empresa @relation(fields: [empresaId], references: [id], onDelete: Cascade)
+
+  @@index([empresaId, criadoEm])
 }
-model ChatInterno {
-  id             Int      @id @default(autoincrement())
-  texto          String
-  remetenteId    Int      // Operador que enviou
-  destinatarioId Int      // Operador que recebeu
-  criadoEm       DateTime @default(now())
+
+model Auditoria {
+  id         Int      @id @default(autoincrement())
+  empresaId  Int?
+  usuarioId  Int?
+  acao       String
+  entidade   String
+  entidadeId String?
+  dados      Json?
+  ip         String?
+  criadoEm   DateTime @default(now())
+
+  empresa Empresa? @relation(fields: [empresaId], references: [id], onDelete: Cascade)
+  usuario Usuario? @relation(fields: [usuarioId], references: [id], onDelete: SetNull)
+
+  @@index([empresaId, criadoEm])
 }

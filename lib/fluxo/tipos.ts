@@ -1,0 +1,48 @@
+// Formato do fluxo do bot (Fluxo.definicao publicada e Fluxo.rascunho em edição).
+// Passos de tipos prontos; cada passo aponta para o próximo pelo id. Ver docs/superpowers/specs/2026-12-12-qrcode-e-editor-de-fluxo-design.md §6.
+
+type PassoBase = { id: string; nome: string };
+
+export type PassoMensagem = PassoBase & { tipo: 'mensagem'; texto: string; proximo: string | null };
+
+export type OpcaoMenu = { id: string; rotulo: string; proximo: string | null };
+export type PassoMenu = PassoBase & { tipo: 'menu'; texto: string; opcoes: OpcaoMenu[] };
+
+export type PassoPergunta = PassoBase & { tipo: 'pergunta'; texto: string; variavel: string; proximo: string | null };
+
+/** padrao = departamento padrão da empresa (Configurações → Números autorizados) */
+export type DestinoTransferencia = { tipo: 'departamento'; departamentoId: number } | { tipo: 'vendedor' } | { tipo: 'padrao' };
+export type PassoTransferir = PassoBase & { tipo: 'transferir'; texto?: string; destino: DestinoTransferencia };
+
+/** dias: 0 = domingo … 6 = sábado; inicio/fim 'HH:MM' no horário de Brasília */
+export type PassoHorario = PassoBase & { tipo: 'horario'; dias: number[]; inicio: string; fim: string; dentro: string | null; fora: string | null };
+
+export type PassoEncerrar = PassoBase & { tipo: 'encerrar'; texto: string };
+
+/**
+ * Consulta de produto no ERP (Configurações → Integração ERP): pergunta o código ou nome, responde com o preço
+ * da tabela escolhida e a quantidade disponível, e segue para o próximo passo. Não encontrou: pede outro texto.
+ * ERP fora do ar: avisa e passa para o departamento padrão.
+ */
+export type PassoConsultaProduto = PassoBase & { tipo: 'consulta_produto'; texto: string; tabela: string; proximo: string | null };
+
+export type Passo = PassoMensagem | PassoMenu | PassoPergunta | PassoTransferir | PassoHorario | PassoEncerrar | PassoConsultaProduto;
+export type TipoPasso = Passo['tipo'];
+
+export type Definicao = { inicio: string; passos: Passo[] };
+
+/** Estado do fluxo numa conversa (Conversa.fluxoEstado) */
+export type EstadoFluxo = {
+  fluxoId: number;
+  versao: number;
+  /** Passo que espera a resposta (menu ou pergunta); null = terminou */
+  passo: string | null;
+  variaveis: Record<string, string>;
+  /** Respostas inválidas seguidas no passo atual */
+  erros: number;
+  atualizadoEm: string;
+};
+
+export const TIPOS_PASSO: TipoPasso[] = ['mensagem', 'menu', 'pergunta', 'consulta_produto', 'transferir', 'horario', 'encerrar'];
+/** produto = último texto procurado num passo de consulta */
+export const VARIAVEIS_RESERVADAS = ['nome', 'vendedor', 'produto'];

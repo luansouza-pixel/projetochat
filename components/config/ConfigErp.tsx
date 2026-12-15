@@ -1,0 +1,305 @@
+import React, { useState } from 'react';
+import { api, useDados } from '../../lib/cliente';
+import { configPadrao, SQL_SANKHYA_PADRAO, type ConfigErp as Config, type ProdutoErp, type TabelaPreco } from '../../lib/erp/tipos';
+import { AreaTexto, Botao, Campo, Celula, Marcador, Mensagem, Painel, Selecao, Selo, Tabela, useUi } from '../ui';
+
+type Tipo = 'SANKHYA' | 'REST';
+type Integracao = {
+  tipo: Tipo;
+  ativo: boolean;
+  config: Config;
+  credenciaisPreenchidas: string[];
+  ultimoTesteEm: string | null;
+  ultimoErro: string | null;
+  atualizadoEm: string | null;
+};
+type Cred = Record<'token' | 'usuario' | 'senha' | 'cabecalhoValor' | 'appkey' | 'clientId' | 'clientSecret', string>;
+type Teste = { produtos: ProdutoErp[]; amostra?: unknown; ms: number; tabelas: TabelaPreco[] };
+
+const CRED_VAZIA: Cred = { token: '', usuario: '', senha: '', cabecalhoValor: '', appkey: '', clientId: '', clientSecret: '' };
+
+const ROTULOS_CRED: Record<keyof Cred, string> = {
+  token: 'Token',
+  usuario: 'Usuário',
+  senha: 'Senha',
+  cabecalhoValor: 'Valor do cabeçalho',
+  appkey: 'AppKey',
+  clientId: 'Client ID',
+  clientSecret: 'Client secret',
+};
+
+const moeda = (n: number | null | undefined) => (n === null || n === undefined ? '—' : n.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' }));
+
+// Configurações → Integração ERP: de onde vêm produto, quantidade disponível e os preços das tabelas.
+export function ConfigErp() {
+  const { dados, erro, recarregar } = useDados<Integracao>('/api/integracoes/erp');
+  if (erro && !dados) return <Mensagem>{erro}</Mensagem>;
+  if (!dados) return <Mensagem>Carregando…</Mensagem>;
+  // key: depois de salvar, o formulário recomeça do que ficou gravado
+  return <Formulario key={dados.atualizadoEm ?? 'novo'} inicial={dados} aoSalvar={recarregar} />;
+}
+
+function Formulario({ inicial, aoSalvar }: { inicial: Integracao; aoSalvar: () => void }) {
+  const { cores, avisar, isMobile } = useUi();
+  const [tipo, setTipo] = useState<Tipo>(inicial.tipo);
+  const [ativo, setAtivo] = useState(inicial.ativo);
+  const [config, setConfig] = useState<Config>(inicial.config);
+  const [cred, setCred] = useState<Cred>(CRED_VAZIA);
+  const [salvando, setSalvando] = useState(false);
+  const [busca, setBusca] = useState('');
+  const [testando, setTestando] = useState(false);
+  const [teste, setTeste] = useState<Teste | null>(null);
+  const [erroTeste, setErroTeste] = useState<string | null>(null);
+
+  const rest = config.rest;
+  const sankhya = config.sankhya;
+  const mudarRest = (parcial: Partial<Config['rest']>) => setConfig((c) => ({ ...c, rest: { ...c.rest, ...parcial } }));
+  const mudarSankhya = (parcial: Partial<Config['sankhya']>) => setConfig((c) => ({ ...c, sankhya: { ...c.sankhya, ...parcial } }));
+
+  const corpo = () => ({ tipo, ativo, config, credenciais: cred });
+
+  const salvar = async () => {
+    setSalvando(true);
+    try {
+      await api('/api/integracoes/erp', { metodo: 'PUT', corpo: corpo() });
+      avisar('Integração salva.', 'ok');
+      aoSalvar();
+    } catch (e) {
+      avisar((e as Error).message);
+    } finally {
+      setSalvando(false);
+    }
+  };
+
+  const testar = async () => {
+    setTestando(true);
+    setErroTeste(null);
+    setTeste(null);
+    try {
+      setTeste(await api<Teste>('/api/integracoes/erp/testar', { corpo: { ...corpo(), busca } }));
+    } catch (e) {
+      setErroTeste((e as Error).message);
+    } finally {
+      setTestando(false);
+    }
+  };
+
+  /** Campo de segredo: em branco mantém o que está salvo */
+  const campoCred = (chave: keyof Cred, rotulo = ROTULOS_CRED[chave]) => {
+    const salvo = inicial.credenciaisPreenchidas.includes(chave);
+    return (
+      <Campo
+        key={chave}
+        rotulo={rotulo}
+        type={chave === 'usuario' || chave === 'clientId' ? 'text' : 'password'}
+        autoComplete="off"
+        placeholder={salvo ? '•••••• salvo (em branco mantém; "-" apaga)' : ''}
+        value={cred[chave]}
+        onChange={(e) => setCred((c) => ({ ...c, [chave]: e.target.value }))}
+      />
+    );
+  };
+
+  const mudarTabela = (i: number, parcial: Partial<TabelaPreco>) =>
+    setConfig((c) => {
+      const tabelas = c.tabelas.map((t, j) => (j === i ? { ...t, ...parcial } : t));
+      // O caminho do preço acompanha o código da tabela
+      const precos: Record<string, string> = {};
+      tabelas.forEach((t, j) => (precos[t.codigo] = c.rest.precos[c.tabelas[j]?.codigo] ?? ''));
+      return { ...c, tabelas, rest: { ...c.rest, precos } };
+    });
+
+  const grade = { display: 'grid', gridTemplateColumns: isMobile ? '1fr' : '1fr 1fr', columnGap: 16 } as const;
+  const secao = (titulo: string, children: React.ReactNode, ajuda?: React.ReactNode) => (
+    <div style={{ marginBottom: 20 }}>
+      <div style={{ fontSize: 12, fontWeight: 700, color: cores.textMuted, letterSpacing: 0.5, marginBottom: 8 }}>{titulo.toUpperCase()}</div>
+      {ajuda && <p style={{ fontSize: 12, color: cores.textMuted, margin: '-2px 0 10px' }}>{ajuda}</p>}
+      {children}
+    </div>
+  );
+  const mono: React.CSSProperties = { fontFamily: 'Consolas, "Courier New", monospace', fontSize: 12 };
+
+  return (
+    <Painel
+      titulo="Integração com o ERP"
+      subtitulo="Produto, quantidade disponível e preços consultados ao vivo no ERP. Usada pela tela de Estoque e pelo passo “Consulta de produto” do fluxo."
+      acao={<Botao onClick={salvar} disabled={salvando}>{salvando ? 'Salvando…' : 'Salvar'}</Botao>}
+    >
+      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', marginBottom: 16 }}>
+        <Selo cor={ativo ? cores.success : cores.textMuted}>{ativo ? 'LIGADA' : 'DESLIGADA'}</Selo>
+        {inicial.ultimoErro && <Selo cor={cores.danger}>Último erro: {inicial.ultimoErro}</Selo>}
+        {inicial.ultimoTesteEm && <span style={{ fontSize: 12, color: cores.textMuted }}>Último teste: {new Date(inicial.ultimoTesteEm).toLocaleString('pt-BR')}</span>}
+      </div>
+
+      {secao(
+        'Conexão',
+        <>
+          <Marcador rotulo="Integração ligada" descricao="Desligada, o bot responde que a consulta está indisponível e a tela de Estoque não busca." checked={ativo} onChange={setAtivo} />
+          <div style={grade}>
+            <Selecao rotulo="Tipo de ERP" value={tipo} onChange={(e) => { setTipo(e.target.value as Tipo); setTeste(null); setErroTeste(null); }}>
+              <option value="SANKHYA">Sankhya (consulta SQL)</option>
+              <option value="REST">API REST (JSON)</option>
+            </Selecao>
+            {tipo === 'SANKHYA' && (
+              <Selecao rotulo="Acesso ao Sankhya" value={sankhya.modo} onChange={(e) => mudarSankhya({ modo: e.target.value as Config['sankhya']['modo'] })}>
+                <option value="gateway">Gateway Sankhya (token + appkey)</option>
+                <option value="oauth">Gateway Sankhya (OAuth: client ID/secret)</option>
+                <option value="direto">Servidor Sankhya da empresa (usuário e senha)</option>
+              </Selecao>
+            )}
+          </div>
+        </>,
+      )}
+
+      {tipo === 'SANKHYA' &&
+        secao(
+          'Sankhya',
+          <>
+            {sankhya.modo === 'direto' && <Campo rotulo="Endereço do servidor" placeholder="http://10.0.0.5:8180" value={sankhya.url} onChange={(e) => mudarSankhya({ url: e.target.value })} />}
+            <div style={grade}>
+              {sankhya.modo === 'gateway' && (['token', 'appkey', 'usuario', 'senha'] as const).map((c) => campoCred(c))}
+              {sankhya.modo === 'oauth' && [campoCred('token', 'X-Token'), campoCred('clientId'), campoCred('clientSecret')]}
+              {sankhya.modo === 'direto' && (['usuario', 'senha'] as const).map((c) => campoCred(c))}
+            </div>
+            <AreaTexto rotulo="Consulta SQL" rows={14} spellCheck={false} value={sankhya.sql} onChange={(e) => mudarSankhya({ sql: e.target.value })} style={mono} />
+            <p style={{ fontSize: 11, color: cores.textMuted, margin: '-6px 0 6px' }}>
+              Colunas esperadas: <code>CODIGO</code>, <code>NOME</code>, <code>UNIDADE</code>, <code>ESTOQUE</code> e uma por tabela:{' '}
+              {config.tabelas.map((t) => <code key={t.codigo} style={{ marginRight: 6 }}>PRECO_{t.codigo}</code>)}. <code>{'{busca}'}</code> vira o texto procurado (só letras, números e - . /, em maiúsculas).
+              Use um usuário do Sankhya só com permissão de consulta.
+            </p>
+            <Botao variante="link" onClick={() => mudarSankhya({ sql: SQL_SANKHYA_PADRAO })}>Restaurar o modelo de consulta</Botao>
+          </>,
+        )}
+
+      {tipo === 'REST' &&
+        secao(
+          'API REST',
+          <>
+            <div style={{ display: 'grid', gridTemplateColumns: isMobile ? '1fr' : '120px 1fr', columnGap: 16 }}>
+              <Selecao rotulo="Método" value={rest.metodo} onChange={(e) => mudarRest({ metodo: e.target.value as 'GET' | 'POST' })}>
+                <option value="GET">GET</option>
+                <option value="POST">POST</option>
+              </Selecao>
+              <Campo rotulo="URL de busca" placeholder="https://erp.suaempresa.com.br/api/produtos?busca={busca}" value={rest.url} onChange={(e) => mudarRest({ url: e.target.value })} />
+            </div>
+            {rest.metodo === 'POST' && (
+              <AreaTexto rotulo="Corpo (JSON)" rows={3} placeholder='{"busca": "{busca}"}' value={rest.corpo} onChange={(e) => mudarRest({ corpo: e.target.value })} style={mono} />
+            )}
+            <div style={grade}>
+              <Selecao rotulo="Autenticação" value={rest.autenticacao} onChange={(e) => mudarRest({ autenticacao: e.target.value as Config['rest']['autenticacao'] })}>
+                <option value="nenhuma">Nenhuma</option>
+                <option value="bearer">Token Bearer</option>
+                <option value="basic">Usuário e senha (Basic)</option>
+                <option value="cabecalho">Cabeçalho próprio (ex.: x-api-key)</option>
+              </Selecao>
+              {rest.autenticacao === 'bearer' && campoCred('token')}
+              {rest.autenticacao === 'cabecalho' && <Campo rotulo="Nome do cabeçalho" value={rest.cabecalhoNome} onChange={(e) => mudarRest({ cabecalhoNome: e.target.value })} />}
+            </div>
+            {rest.autenticacao === 'basic' && <div style={grade}>{(['usuario', 'senha'] as const).map((c) => campoCred(c))}</div>}
+            {rest.autenticacao === 'cabecalho' && <div style={grade}>{campoCred('cabecalhoValor')}</div>}
+
+            <div style={{ fontSize: 12, fontWeight: 600, color: cores.textMuted, margin: '6px 0 6px' }}>Onde está cada dado na resposta (caminho com pontos, ex.: estoque.disponivel)</div>
+            <Campo rotulo="Caminho da lista de produtos (vazio = a resposta já é a lista)" placeholder="data.itens" value={rest.caminhoLista} onChange={(e) => mudarRest({ caminhoLista: e.target.value })} style={mono} />
+            <div style={grade}>
+              <Campo rotulo="Código" value={rest.campos.codigo} onChange={(e) => mudarRest({ campos: { ...rest.campos, codigo: e.target.value } })} style={mono} />
+              <Campo rotulo="Nome / descrição" value={rest.campos.nome} onChange={(e) => mudarRest({ campos: { ...rest.campos, nome: e.target.value } })} style={mono} />
+              <Campo rotulo="Unidade (opcional)" value={rest.campos.unidade} onChange={(e) => mudarRest({ campos: { ...rest.campos, unidade: e.target.value } })} style={mono} />
+              <Campo rotulo="Quantidade disponível" value={rest.campos.estoque} onChange={(e) => mudarRest({ campos: { ...rest.campos, estoque: e.target.value } })} style={mono} />
+              {config.tabelas.map((t) => (
+                <Campo key={t.codigo} rotulo={`Preço ${t.nome}`} value={rest.precos[t.codigo] ?? ''} onChange={(e) => mudarRest({ precos: { ...rest.precos, [t.codigo]: e.target.value } })} style={mono} />
+              ))}
+            </div>
+          </>,
+          <>A URL é chamada a cada busca; <code>{'{busca}'}</code> vira o código ou nome procurado.</>,
+        )}
+
+      {secao(
+        'Tabelas de preço',
+        <>
+          {config.tabelas.map((t, i) => (
+            <div key={i} style={{ display: 'grid', gridTemplateColumns: '140px minmax(0, 1fr) 32px', gap: 10, alignItems: 'start' }}>
+              <Campo aria-label={`Código da tabela ${i + 1}`} placeholder="Código" maxLength={20} value={t.codigo} onChange={(e) => mudarTabela(i, { codigo: e.target.value.toUpperCase().replace(/[^A-Z0-9_]/g, '') })} style={mono} />
+              <Campo aria-label={`Nome da tabela ${i + 1}`} placeholder="Nome exibido" maxLength={40} value={t.nome} onChange={(e) => mudarTabela(i, { nome: e.target.value })} />
+              <button
+                type="button"
+                aria-label={`Remover a tabela ${t.nome || i + 1}`}
+                disabled={config.tabelas.length <= 1}
+                onClick={() => setConfig((c) => ({ ...c, tabelas: c.tabelas.filter((_, j) => j !== i) }))}
+                style={{ marginTop: 6, height: 30, border: 'none', background: 'none', color: cores.danger, cursor: 'pointer', opacity: config.tabelas.length <= 1 ? 0.3 : 1 }}
+              >
+                ✕
+              </button>
+            </div>
+          ))}
+          {config.tabelas.length < 10 && (
+            <Botao variante="link" onClick={() => setConfig((c) => ({ ...c, tabelas: [...c.tabelas, { codigo: `TAB${c.tabelas.length + 1}`, nome: '' }] }))}>+ tabela</Botao>
+          )}
+        </>,
+        'O código é usado no SQL (PRECO_<código>) e no passo do fluxo; o nome é o que o cliente vê.',
+      )}
+
+      {secao(
+        'Desempenho',
+        <div style={grade}>
+          <Campo rotulo="Guardar cada consulta por (minutos, 0 = sempre ao vivo)" type="number" min={0} max={60} value={config.cacheMinutos} onChange={(e) => setConfig((c) => ({ ...c, cacheMinutos: Number(e.target.value) }))} />
+          <Campo rotulo="Máximo de produtos por consulta" type="number" min={1} max={10} value={config.maxResultados} onChange={(e) => setConfig((c) => ({ ...c, maxResultados: Number(e.target.value) }))} />
+        </div>,
+        'Protege o ERP de consultas repetidas: a mesma busca dentro desse tempo usa a resposta anterior.',
+      )}
+
+      {secao(
+        'Testar conexão',
+        <>
+          <div style={{ display: 'flex', gap: 8, alignItems: 'flex-start' }}>
+            <div style={{ flex: 1 }}>
+              <Campo aria-label="Código ou nome para testar" placeholder="Código ou parte do nome do produto" value={busca} onChange={(e) => setBusca(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && busca.trim() && testar()} />
+            </div>
+            <Botao variante="secundario" onClick={testar} disabled={testando || !busca.trim()}>{testando ? 'Consultando…' : 'Testar'}</Botao>
+          </div>
+          {erroTeste && <div role="alert" style={{ padding: 12, borderRadius: 8, backgroundColor: cores.danger + '14', color: cores.danger, fontSize: 13, marginBottom: 12 }}>{erroTeste}</div>}
+          {teste && (
+            <>
+              <p style={{ fontSize: 12, color: cores.textMuted, margin: '0 0 8px' }}>
+                {teste.produtos.length} produto(s) em {teste.ms} ms.{teste.produtos.length === 0 && ' Confira o texto buscado e o mapeamento.'}
+              </p>
+              {teste.produtos.length > 0 && <TabelaProdutos produtos={teste.produtos} tabelas={teste.tabelas} />}
+              {teste.amostra !== undefined && (
+                <details style={{ marginTop: 10 }}>
+                  <summary style={{ fontSize: 12, color: cores.accent, cursor: 'pointer' }}>Ver a resposta crua do ERP (para conferir o mapeamento)</summary>
+                  <pre style={{ ...mono, whiteSpace: 'pre-wrap', wordBreak: 'break-all', backgroundColor: cores.bgHover, padding: 10, borderRadius: 8, maxHeight: 260, overflow: 'auto', color: cores.textMain }}>
+                    {JSON.stringify(teste.amostra, null, 2)}
+                  </pre>
+                </details>
+              )}
+            </>
+          )}
+        </>,
+        'Testa o que está na tela, sem precisar salvar. Campos de senha em branco usam o que está salvo.',
+      )}
+      <Botao variante="link" onClick={() => setConfig(configPadrao())}>Voltar todos os parâmetros ao padrão</Botao>
+    </Painel>
+  );
+}
+
+export function TabelaProdutos({ produtos, tabelas }: { produtos: ProdutoErp[]; tabelas: TabelaPreco[] }) {
+  const { cores } = useUi();
+  return (
+    <Tabela colunas={[{ titulo: 'Código' }, { titulo: 'Produto' }, { titulo: 'Disponível', alinhar: 'right' }, ...tabelas.map((t) => ({ titulo: t.nome, alinhar: 'right' as const }))]} larguraMinima={520 + tabelas.length * 90}>
+      {produtos.map((p) => (
+        <tr key={p.codigo}>
+          <Celula>{p.codigo}</Celula>
+          <Celula>{p.nome}</Celula>
+          <Celula alinhar="right">
+            <span style={{ color: p.estoque !== null && p.estoque <= 0 ? cores.danger : undefined, fontWeight: 600 }}>
+              {p.estoque === null ? '—' : p.estoque.toLocaleString('pt-BR', { maximumFractionDigits: 3 })}
+              {p.unidade ? ` ${p.unidade}` : ''}
+            </span>
+          </Celula>
+          {tabelas.map((t) => (
+            <Celula key={t.codigo} alinhar="right">{moeda(p.precos[t.codigo])}</Celula>
+          ))}
+        </tr>
+      ))}
+    </Tabela>
+  );
+}

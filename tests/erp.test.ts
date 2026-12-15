@@ -1,0 +1,137 @@
+import { describe, expect, it } from 'vitest';
+import { buscaParaSql, lerConfig, lerNumero, mapearRest, mapearSankhya, pegarCaminho, textoProdutos } from '../lib/erp/mapear';
+import { montarRequisicaoRest } from '../lib/erp/rest';
+import { montarSql } from '../lib/erp/sankhya';
+import { configPadrao, ErroErp } from '../lib/erp/tipos';
+
+describe('lerNumero', () => {
+  it.each([
+    [189.9, 189.9],
+    ['189.90', 189.9],
+    ['189,90', 189.9],
+    ['1.234,56', 1234.56],
+    ['R$ 1.234,56', 1234.56],
+    ['1.234.567', 1234567],
+    ['-3', -3],
+    ['', null],
+    ['abc', null],
+    [null, null],
+    [Number.NaN, null],
+  ])('%j → %j', (entrada, esperado) => {
+    expect(lerNumero(entrada)).toBe(esperado);
+  });
+});
+
+describe('pegarCaminho', () => {
+  const obj = { data: { itens: [{ preco: { psd: 10 } }] }, constructor: 1 };
+  it('segue pontos e índices de lista', () => {
+    expect(pegarCaminho(obj, 'data.itens.0.preco.psd')).toBe(10);
+  });
+  it('vazio devolve o próprio objeto; caminho que não existe devolve undefined', () => {
+    expect(pegarCaminho(obj, '')).toBe(obj);
+    expect(pegarCaminho(obj, 'data.nada.x')).toBeUndefined();
+  });
+  it('não lê propriedades herdadas (__proto__, toString)', () => {
+    expect(pegarCaminho({}, '__proto__')).toBeUndefined();
+    expect(pegarCaminho({}, 'toString')).toBeUndefined();
+  });
+});
+
+describe('buscaParaSql / montarSql', () => {
+  it('maiúsculas, sem acento, sem aspas nem símbolos', () => {
+    expect(buscaParaSql("  cabo flexível 2,5mm' OR '1'='1 ")).toBe('CABO FLEXIVEL 25MM OR 11');
+    expect(buscaParaSql('TUBO-20/3.5')).toBe('TUBO-20/3.5');
+  });
+  it('texto só com símbolos é recusado', () => {
+    expect(() => buscaParaSql("';--")).toThrow(ErroErp);
+  });
+  it('troca {busca} e tira comentários e o ; final', () => {
+    const sql = "-- comentário\nSELECT 1 AS CODIGO FROM DUAL WHERE X LIKE '%{busca}%'; ";
+    expect(montarSql(sql, "fio'")).toBe("SELECT 1 AS CODIGO FROM DUAL WHERE X LIKE '%FIO%'");
+  });
+  it('exige SELECT, {busca} e uma consulta só', () => {
+    expect(() => montarSql('SELECT 1 FROM DUAL', 'x')).toThrow('{busca}');
+    expect(() => montarSql("DELETE FROM TGFPRO WHERE X = '{busca}'", 'x')).toThrow('SELECT');
+    expect(() => montarSql("SELECT 1 FROM DUAL WHERE X='{busca}'; DROP TABLE Y", 'x')).toThrow('uma consulta só');
+  });
+});
+
+describe('lerConfig', () => {
+  it('sem nada devolve o padrão com as 3 tabelas', () => {
+    const c = lerConfig(undefined);
+    expect(c.tabelas.map((t) => t.codigo)).toEqual(['PSD', 'PSCF30', 'PSCF50']);
+    expect(c.cacheMinutos).toBe(3);
+  });
+  it('limita números e normaliza o código da tabela', () => {
+    const c = lerConfig({ cacheMinutos: 999, maxResultados: 0, tabelas: [{ codigo: 'psd', nome: '' }] });
+    expect(c.cacheMinutos).toBe(60);
+    expect(c.maxResultados).toBe(1);
+    expect(c.tabelas).toEqual([{ codigo: 'PSD', nome: 'PSD' }]);
+  });
+  it('recusa tabela repetida ou com código inválido', () => {
+    expect(() => lerConfig({ tabelas: [{ codigo: 'A', nome: 'a' }, { codigo: 'A', nome: 'b' }] })).toThrow('repetida');
+    expect(() => lerConfig({ tabelas: [{ codigo: 'PS D', nome: 'x' }] })).toThrow('inválido');
+  });
+});
+
+describe('mapearRest', () => {
+  const config = lerConfig({
+    rest: {
+      caminhoLista: 'data',
+      campos: { codigo: 'cod', nome: 'descricao', unidade: 'un', estoque: 'saldo.disponivel' },
+      precos: { PSD: 'tabelas.psd', PSCF30: 'tabelas.pscf30', PSCF50: '' },
+    },
+  });
+  it('converte os itens pelo mapeamento', () => {
+    const resposta = { data: [{ cod: 101, descricao: 'Cabo 2,5mm', un: 'RL', saldo: { disponivel: '35' }, tabelas: { psd: '189,90', pscf30: 132.93 } }, { descricao: 'sem código' }] };
+    expect(mapearRest(resposta, config)).toEqual([
+      { codigo: '101', nome: 'Cabo 2,5mm', unidade: 'RL', estoque: 35, precos: { PSD: 189.9, PSCF30: 132.93, PSCF50: null } },
+    ]);
+  });
+  it('explica quando a lista não está no caminho informado', () => {
+    expect(() => mapearRest({ itens: [] }, config)).toThrow('"data"');
+  });
+});
+
+describe('mapearSankhya', () => {
+  it('usa os nomes das colunas (qualquer caixa) e PRECO_<tabela>', () => {
+    const produtos = mapearSankhya(['codigo', 'NOME', 'UNIDADE', 'ESTOQUE', 'PRECO_PSD', 'PRECO_PSCF30'], [[5, 'Disjuntor 20A', 'UN', 12, 25.5, null]], configPadrao());
+    expect(produtos).toEqual([{ codigo: '5', nome: 'Disjuntor 20A', unidade: 'UN', estoque: 12, precos: { PSD: 25.5, PSCF30: null, PSCF50: null } }]);
+  });
+  it('sem a coluna CODIGO explica o que falta', () => {
+    expect(() => mapearSankhya(['CODPROD'], [], configPadrao())).toThrow('CODIGO');
+  });
+});
+
+describe('montarRequisicaoRest', () => {
+  it('codifica a busca na URL e monta o Bearer', () => {
+    const config = lerConfig({ rest: { url: 'https://erp.local/produtos?q={busca}', autenticacao: 'bearer' } });
+    const { url, init } = montarRequisicaoRest(config, { token: 'abc' }, 'cabo & fio');
+    expect(url).toBe('https://erp.local/produtos?q=cabo%20%26%20fio');
+    expect((init.headers as Record<string, string>).Authorization).toBe('Bearer abc');
+  });
+  it('POST: a busca entra escapada no JSON', () => {
+    const config = lerConfig({ rest: { url: 'https://erp.local/busca', metodo: 'POST', corpo: '{"termo":"{busca}"}' } });
+    const { init } = montarRequisicaoRest(config, {}, 'tubo "1/2"');
+    expect(JSON.parse(String(init.body))).toEqual({ termo: 'tubo "1/2"' });
+  });
+  it('autenticação sem credencial explica o que falta', () => {
+    const config = lerConfig({ rest: { url: 'https://erp.local', autenticacao: 'basic' } });
+    expect(() => montarRequisicaoRest(config, { usuario: 'x' }, 'a')).toThrow('usuário e a senha');
+  });
+});
+
+describe('textoProdutos', () => {
+  const tabela = { codigo: 'PSCF30', nome: 'PSCF 30%' };
+  it('mostra o preço só da tabela escolhida e a quantidade disponível', () => {
+    const texto = textoProdutos([{ codigo: '101', nome: 'Cabo 2,5mm', unidade: 'RL', estoque: 35, precos: { PSD: 189.9, PSCF30: 132.93 } }], tabela, 'cabo');
+    expect(texto).toBe('Encontrei este produto:\n\n*101 - Cabo 2,5mm*\nPreço (PSCF 30%): R$ 132,93 / RL\nDisponível: 35 RL');
+    expect(texto).not.toContain('189');
+  });
+  it('sem estoque, sem preço e nada encontrado', () => {
+    const texto = textoProdutos([{ codigo: '7', nome: 'Fita', unidade: null, estoque: 0, precos: {} }], tabela, 'fita');
+    expect(texto).toContain('Preço (PSCF 30%): sem preço nesta tabela');
+    expect(texto).toContain('Disponível: sem estoque');
+    expect(textoProdutos([], tabela, 'xyz')).toContain('Não encontrei produto para "xyz"');
+  });
+});
