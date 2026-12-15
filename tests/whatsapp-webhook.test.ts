@@ -53,6 +53,21 @@ describe('lerWebhook — mensagens', () => {
     expect(mensagens[0]).toMatchObject({ tipo: 'midia', texto: '[figurinha]' });
   });
 
+  test('mídia traz id, mime e nome para baixar', () => {
+    const { mensagens } = lerWebhook(mensagem({ type: 'image', image: { id: 'MID1', mime_type: 'image/jpeg', caption: 'peça' } }));
+    expect(mensagens[0]).toMatchObject({ tipo: 'midia', texto: 'peça', midia: { tipo: 'imagem', id: 'MID1', mime: 'image/jpeg' } });
+    const doc = lerWebhook(mensagem({ type: 'document', document: { id: 'MID2', mime_type: 'application/pdf', filename: 'orc.pdf' } })).mensagens[0];
+    expect(doc).toMatchObject({ texto: '[documento]', midia: { tipo: 'documento', id: 'MID2', nome: 'orc.pdf' } });
+    expect(lerWebhook(mensagem({ type: 'sticker', sticker: { id: 'S' } })).mensagens[0]).toMatchObject({ midia: { tipo: 'figurinha', id: 'S' } });
+    expect(lerWebhook(mensagem({ type: 'video', video: { id: 'V' } })).mensagens[0]).toMatchObject({ midia: { tipo: 'video' } });
+  });
+
+  test('localização', () => {
+    const { mensagens } = lerWebhook(mensagem({ type: 'location', location: { latitude: -23.5, longitude: -46.6, name: 'Obra', address: 'Rua X' } }));
+    expect(mensagens[0]).toMatchObject({ tipo: 'localizacao', localizacao: { latitude: -23.5, longitude: -46.6, nome: 'Obra', endereco: 'Rua X' } });
+    expect(mensagens[0].texto).toBeUndefined();
+  });
+
   test('tipo desconhecido vira outro sem texto', () => {
     const { mensagens } = lerWebhook(mensagem({ type: 'location', location: {} }));
     expect(mensagens[0]).toMatchObject({ tipo: 'outro' });

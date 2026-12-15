@@ -3,7 +3,7 @@ import { MSG_AGUARDANDO_CODIGO, MSG_SEM_CADASTRO } from '../lib/acesso/verificar
 import { prisma } from '../lib/prisma';
 import { enfileirar, MSG_ANTERIOR_A_INTEGRACAO, MSG_FORA_DA_JANELA, opcoesFila, processarFila } from '../lib/whatsapp/fila';
 import { ErroEnvio, type ProvedorWhatsApp } from '../lib/whatsapp/provedor';
-import type { ConteudoSaida } from '../lib/whatsapp/tipos';
+import { textoDaSaida, type ConteudoSaida } from '../lib/whatsapp/tipos';
 import { autorizarNumero, criarEmpresaTeste, limparBanco } from './banco';
 
 opcoesFila.processarAoEnfileirar = false;
@@ -224,9 +224,9 @@ describe('ordem das mensagens da conversa', () => {
     const envios: string[] = [];
     const provedorPara = (): ProvedorWhatsApp => ({
       async enviar(_para, conteudo) {
-        if (conteudo.texto === 'primeira') throw new ErroEnvio('instável', 500, false);
-        envios.push(conteudo.texto);
-        return { wamid: `w-${conteudo.texto}` };
+        if (textoDaSaida(conteudo) === 'primeira') throw new ErroEnvio('instável', 500, false);
+        envios.push(textoDaSaida(conteudo));
+        return { wamid: `w-${textoDaSaida(conteudo)}` };
       },
     });
     await processarFila(agora, provedorPara);
@@ -242,8 +242,8 @@ describe('ordem das mensagens da conversa', () => {
     let seq = 0;
     const provedorPara = (): ProvedorWhatsApp => ({
       async enviar(_para, conteudo) {
-        if (conteudo.texto === 'primeira') await new Promise((r) => setTimeout(r, 80));
-        envios.push(conteudo.texto);
+        if (textoDaSaida(conteudo) === 'primeira') await new Promise((r) => setTimeout(r, 80));
+        envios.push(textoDaSaida(conteudo));
         return { wamid: `w-ordem-${++seq}` };
       },
     });
@@ -256,6 +256,6 @@ describe('ordem das mensagens da conversa', () => {
     for (const t of ['a', 'b', 'c']) await enfileirar({ conversaId: conversa.id, origem: 'OPERADOR', conteudo: texto(t) });
     const { envios, provedorPara } = provedorFalso();
     await processarFila(agora, provedorPara);
-    expect(envios.map((e) => e.conteudo.texto)).toEqual(['a', 'b', 'c']);
+    expect(envios.map((e) => textoDaSaida(e.conteudo))).toEqual(['a', 'b', 'c']);
   });
 });

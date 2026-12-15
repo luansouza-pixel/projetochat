@@ -40,8 +40,27 @@ describe('lerMensagemBaileys', () => {
     expect(lerMensagemBaileys(msg({ extendedTextMessage: { text: 'link aqui' } }), agora)).toMatchObject({ tipo: 'texto', texto: 'link aqui' });
     expect(lerMensagemBaileys(msg({ imageMessage: { caption: 'foto' } }), agora)).toMatchObject({ tipo: 'midia', texto: 'foto' });
     const audio = lerMensagemBaileys(msg({ audioMessage: {} }), agora);
-    expect(audio).toMatchObject({ tipo: 'midia' });
-    expect(audio?.texto).toBeUndefined();
+    expect(audio).toMatchObject({ tipo: 'midia', texto: '[áudio]' });
+  });
+
+  it('mídia traz tipo, mime, nome e a mensagem original para baixar', () => {
+    const m = msg({ imageMessage: { mimetype: 'image/jpeg', caption: 'x' } });
+    expect(lerMensagemBaileys(m, agora)).toMatchObject({ tipo: 'midia', texto: 'x', midia: { tipo: 'imagem', mime: 'image/jpeg', bruta: m } });
+    const doc = msg({ documentMessage: { mimetype: 'application/pdf', fileName: 'orc.pdf' } });
+    expect(lerMensagemBaileys(doc, agora)).toMatchObject({ texto: '[documento]', midia: { tipo: 'documento', nome: 'orc.pdf', mime: 'application/pdf' } });
+    expect(lerMensagemBaileys(msg({ stickerMessage: {} }), agora)).toMatchObject({ texto: '[figurinha]', midia: { tipo: 'figurinha' } });
+    expect(lerMensagemBaileys(msg({ videoMessage: {} }), agora)).toMatchObject({ texto: '[vídeo]', midia: { tipo: 'video' } });
+    expect(lerMensagemBaileys(msg({ audioMessage: { mimetype: 'audio/ogg; codecs=opus' } }), agora)).toMatchObject({ midia: { tipo: 'audio' } });
+  });
+
+  it('localização (fixa e em tempo real) sem texto', () => {
+    const fixa = lerMensagemBaileys(msg({ locationMessage: { degreesLatitude: -23.5, degreesLongitude: -46.6, name: 'Obra', address: 'Rua X' } }), agora);
+    expect(fixa).toMatchObject({ tipo: 'localizacao', localizacao: { latitude: -23.5, longitude: -46.6, nome: 'Obra', endereco: 'Rua X' } });
+    expect(fixa?.texto).toBeUndefined();
+    expect(lerMensagemBaileys(msg({ liveLocationMessage: { degreesLatitude: 1, degreesLongitude: 2 } }), agora)).toMatchObject({
+      tipo: 'localizacao',
+      localizacao: { latitude: 1, longitude: 2 },
+    });
   });
 
   it('desembrulha mensagem temporária e de visualização única', () => {

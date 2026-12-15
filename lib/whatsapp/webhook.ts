@@ -1,4 +1,4 @@
-import type { MensagemEntrada, StatusEntrega } from './tipos';
+import { MARCADORES_MIDIA, type MensagemEntrada, type StatusEntrega, type TipoMidia } from './tipos';
 
 // Leitura do corpo do webhook no formato da Cloud API do WhatsApp (o mesmo da 360dialog).
 // Nunca lança erro: o que não for reconhecido é ignorado.
@@ -9,13 +9,16 @@ const obj = (v: unknown): Obj | null => (v && typeof v === 'object' && !Array.is
 const lista = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
 const str = (v: unknown): string | undefined => (typeof v === 'string' && v ? v : undefined);
 
-const MARCADORES_MIDIA: Record<string, string> = {
-  image: '[imagem]',
-  audio: '[áudio]',
-  video: '[vídeo]',
-  document: '[documento]',
-  sticker: '[figurinha]',
+/** type da Cloud API → tipo de mídia do painel */
+const MIDIAS: Record<string, TipoMidia> = {
+  image: 'imagem',
+  audio: 'audio',
+  video: 'video',
+  document: 'documento',
+  sticker: 'figurinha',
 };
+
+const num = (v: unknown): number | undefined => (typeof v === 'number' && Number.isFinite(v) ? v : undefined);
 
 const STATUS: Record<string, StatusEntrega['status']> = {
   sent: 'ENVIADA',
@@ -50,9 +53,29 @@ function lerMensagem(bruta: unknown, nomes: Map<string, string>): MensagemEntrad
     const botao = obj(m.button);
     if (botao) return { ...base, tipo: 'escolha', idEscolha: str(botao.payload), texto: str(botao.text) ?? '' };
   }
-  if (tipoBruto in MARCADORES_MIDIA) {
-    const legenda = str(obj(m[tipoBruto])?.caption);
-    return { ...base, tipo: 'midia', texto: legenda ?? MARCADORES_MIDIA[tipoBruto] };
+  const tipoMidia = MIDIAS[tipoBruto];
+  if (tipoMidia) {
+    const dados = obj(m[tipoBruto]);
+    const legenda = str(dados?.caption);
+    const id = str(dados?.id);
+    const mime = str(dados?.mime_type);
+    const nome = str(dados?.filename);
+    return {
+      ...base,
+      tipo: 'midia',
+      texto: legenda ?? MARCADORES_MIDIA[tipoMidia],
+      midia: { tipo: tipoMidia, ...(id ? { id } : {}), ...(mime ? { mime } : {}), ...(nome ? { nome } : {}) },
+    };
+  }
+  if (tipoBruto === 'location') {
+    const l = obj(m.location);
+    const latitude = num(l?.latitude);
+    const longitude = num(l?.longitude);
+    if (latitude !== undefined && longitude !== undefined) {
+      const nome = str(l?.name);
+      const endereco = str(l?.address);
+      return { ...base, tipo: 'localizacao', localizacao: { latitude, longitude, ...(nome ? { nome } : {}), ...(endereco ? { endereco } : {}) } };
+    }
   }
   return { ...base, tipo: 'outro' };
 }

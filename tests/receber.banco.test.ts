@@ -7,7 +7,7 @@ import { chaveTelefone } from '../lib/telefone';
 import { opcoesFila, processarFila } from '../lib/whatsapp/fila';
 import type { ProvedorWhatsApp } from '../lib/whatsapp/provedor';
 import { aplicarStatus, receberMensagem } from '../lib/whatsapp/receber';
-import type { ConteudoSaida, MensagemEntrada } from '../lib/whatsapp/tipos';
+import { textoDaSaida, type ConteudoSaida, type MensagemEntrada } from '../lib/whatsapp/tipos';
 import handlerRegistrarWebhook from '../pages/api/canais/[id]/webhook';
 import handlerWebhook from '../pages/api/webhooks/whatsapp/[token]';
 import { chamarRota, criarEmpresaTeste, limparBanco, SEGREDO_WEBHOOK_TESTE, sessaoAdmin } from './banco';
@@ -100,7 +100,7 @@ describe('número não cadastrado', () => {
     await cadastrar(empresaId, { ativo: false, ativadoEm: agora });
     const { envios, provedor } = provedorFalso();
     await receberMensagem(canal, msg(CADASTRADO, 'oi'), agora, provedor);
-    expect(envios[0].conteudo.texto).toBe(TEXTOS_ACESSO.negado);
+    expect(textoDaSaida(envios[0].conteudo)).toBe(TEXTOS_ACESSO.negado);
     expect(await prisma.conversa.count()).toBe(0);
   });
 
@@ -110,7 +110,7 @@ describe('número não cadastrado', () => {
     await cadastrar(outra.empresaId, { ativadoEm: agora });
     const { envios, provedor } = provedorFalso();
     await receberMensagem(canal, msg(CADASTRADO, 'oi'), agora, provedor);
-    expect(envios[0].conteudo.texto).toBe(TEXTOS_ACESSO.negado);
+    expect(textoDaSaida(envios[0].conteudo)).toBe(TEXTOS_ACESSO.negado);
   });
 });
 
@@ -189,7 +189,7 @@ describe('número autorizado', () => {
     await receberMensagem(canal, msg(CADASTRADO, 'oi'), agora, provedorFalso().provedor);
     const { envios, provedor } = provedorFalso();
     await processarFila(agora, () => provedor);
-    expect(envios.map((e) => e.conteudo.texto)).toEqual([TEXTOS_ACESSO.pedirCodigo]);
+    expect(envios.map((e) => textoDaSaida(e.conteudo))).toEqual([TEXTOS_ACESSO.pedirCodigo]);
   });
 });
 

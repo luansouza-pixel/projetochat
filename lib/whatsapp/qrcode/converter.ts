@@ -1,4 +1,4 @@
-import type { MensagemEntrada, StatusEntrega } from '../tipos';
+import { MARCADORES_MIDIA, type MensagemEntrada, type StatusEntrega, type TipoMidia } from '../tipos';
 
 // Converte eventos da biblioteca do WhatsApp comum (Baileys) nos tipos do painel.
 // Funções puras: o gerenciador de sessões (sessao.ts) só repassa o resultado ao recebimento.
@@ -25,7 +25,15 @@ export function jidDoTelefone(telefone: string): string {
 }
 
 const EMBRULHOS = ['ephemeralMessage', 'viewOnceMessage', 'viewOnceMessageV2', 'viewOnceMessageV2Extension', 'documentWithCaptionMessage', 'editedMessage'];
-const MIDIAS = ['imageMessage', 'videoMessage', 'audioMessage', 'documentMessage', 'stickerMessage', 'ptvMessage'];
+const MIDIAS: Record<string, TipoMidia> = {
+  imageMessage: 'imagem',
+  videoMessage: 'video',
+  ptvMessage: 'video',
+  audioMessage: 'audio',
+  documentMessage: 'documento',
+  stickerMessage: 'figurinha',
+};
+const LOCALIZACOES = ['locationMessage', 'liveLocationMessage'];
 const IGNORADAS = ['reactionMessage', 'protocolMessage', 'senderKeyDistributionMessage', 'messageContextInfo', 'pollUpdateMessage', 'keepInChatMessage'];
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -51,10 +59,29 @@ export function lerMensagemBaileys(m: MensagemBaileys, agora: Date): MensagemEnt
   if (typeof message.conversation === 'string') return { ...base, tipo: 'texto', texto: message.conversation };
   if (typeof message.extendedTextMessage?.text === 'string') return { ...base, tipo: 'texto', texto: message.extendedTextMessage.text };
 
-  const midia = MIDIAS.find((k) => message[k]);
-  if (midia) {
-    const legenda = message[midia].caption;
-    return { ...base, tipo: 'midia', ...(typeof legenda === 'string' && legenda ? { texto: legenda } : {}) };
+  const chaveMidia = Object.keys(MIDIAS).find((k) => message[k]);
+  if (chaveMidia) {
+    const dados = message[chaveMidia];
+    const tipo = MIDIAS[chaveMidia];
+    const legenda = typeof dados.caption === 'string' && dados.caption ? dados.caption : MARCADORES_MIDIA[tipo];
+    const mime = typeof dados.mimetype === 'string' && dados.mimetype ? dados.mimetype : undefined;
+    const nome = typeof dados.fileName === 'string' && dados.fileName ? dados.fileName : undefined;
+    // A mensagem original vai junto: a biblioteca precisa dela para baixar (depois da verificação de acesso)
+    return { ...base, tipo: 'midia', texto: legenda, midia: { tipo, ...(mime ? { mime } : {}), ...(nome ? { nome } : {}), bruta: m } };
+  }
+
+  const chaveLocal = LOCALIZACOES.find((k) => message[k]);
+  if (chaveLocal) {
+    const l = message[chaveLocal];
+    if (Number.isFinite(l.degreesLatitude) && Number.isFinite(l.degreesLongitude)) {
+      const nome = typeof l.name === 'string' && l.name ? l.name : undefined;
+      const endereco = typeof l.address === 'string' && l.address ? l.address : undefined;
+      return {
+        ...base,
+        tipo: 'localizacao',
+        localizacao: { latitude: l.degreesLatitude, longitude: l.degreesLongitude, ...(nome ? { nome } : {}), ...(endereco ? { endereco } : {}) },
+      };
+    }
   }
 
   const relevantes = chaves.filter((k) => !IGNORADAS.includes(k));

@@ -2,7 +2,7 @@ import { Prisma, type Canal, type Mensagem, type OrigemMensagem } from '@prisma/
 import { motivoSemAcesso } from '../acesso/verificar';
 import { prisma } from '../prisma';
 import { ErroEnvio, provedorDoCanal, type ProvedorWhatsApp } from './provedor';
-import type { ConteudoSaida } from './tipos';
+import { textoDaSaida, type ConteudoSaida } from './tipos';
 
 // Fila de saída: toda mensagem para o WhatsApp é gravada como PENDENTE e enviada por processarFila(),
 // que roda logo após cada enfileiramento e a cada 10 s (instrumentation.ts).
@@ -42,7 +42,7 @@ export async function enfileirar(dados: {
   conteudo: ConteudoSaida;
   autorId?: number;
 }): Promise<Mensagem> {
-  const texto = dados.conteudo.texto;
+  const texto = textoDaSaida(dados.conteudo);
   const [mensagem] = await prisma.$transaction([
     prisma.mensagem.create({
       data: {
@@ -178,7 +178,7 @@ async function enviarReservada(id: number, agora: Date, provedorPara: (canal: Ca
     prisma.mensagem.update({ where: { id }, data: { ...dados, enviandoDesde: null } });
 
   const conteudo: ConteudoSaida = (mensagem.conteudo as ConteudoSaida | null) ?? { tipo: 'texto', texto: mensagem.texto ?? '' };
-  const motivo = await motivoParaNaoEnviar(conversa, agora, conteudo.acesso === true);
+  const motivo = await motivoParaNaoEnviar(conversa, agora, conteudo.tipo === 'texto' && conteudo.acesso === true);
   if (motivo || !conversa.canal) return finalizar({ status: 'ERRO', erro: motivo ?? 'Conversa sem canal de WhatsApp.' });
 
   try {

@@ -31,7 +31,7 @@ export function montarCorpo(para: string, conteudo: ConteudoSaida): object {
     recipient_type: 'individual',
     to: para,
     type: 'text',
-    text: { body: conteudo.texto, preview_url: false },
+    text: { body: conteudo.tipo === 'texto' ? conteudo.texto : '', preview_url: false },
   };
 }
 
@@ -102,7 +102,7 @@ export function criarProvedorQrcode(canalId: number): ProvedorWhatsApp {
       if (!sock) throw new ErroEnvio(MSG_QRCODE_DESCONECTADO, 0, false);
       let resposta;
       try {
-        resposta = await sock.sendMessage(jidDoTelefone(para), { text: conteudo.texto });
+        resposta = await sock.sendMessage(jidDoTelefone(para), { text: conteudo.tipo === 'texto' ? conteudo.texto : '' });
       } catch (erro) {
         throw new ErroEnvio(`Falha ao enviar pelo WhatsApp (QR Code): ${(erro as Error).message}`, 0, false);
       }
