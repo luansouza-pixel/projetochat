@@ -85,3 +85,11 @@ export function tipoWhatsApp(mime: string): CategoriaArquivo {
   if (['audio/ogg', 'audio/mpeg', 'audio/mp4', 'audio/aac'].includes(mime)) return 'audio';
   return 'documento';
 }
+
+/** Categoria de exibição a partir do mime já validado (imagem, vídeo, áudio ou documento) */
+export function detectarCategoriaPorMime(mime: string): CategoriaArquivo {
+  if (mime.startsWith('image/')) return 'imagem';
+  if (mime.startsWith('video/')) return 'video';
+  if (mime.startsWith('audio/')) return 'audio';
+  return 'documento';
+}

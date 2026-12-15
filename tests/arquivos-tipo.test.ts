@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { detectarTipo, tipoWhatsApp } from '../lib/arquivos/tipo';
+import { detectarCategoriaPorMime, detectarTipo, tipoWhatsApp } from '../lib/arquivos/tipo';
 
 const b = (...partes: (number[] | string)[]) =>
   Buffer.concat(partes.map((p) => (typeof p === 'string' ? Buffer.from(p, 'latin1') : Buffer.from(p))));
@@ -58,4 +58,11 @@ describe('tipoWhatsApp', () => {
     expect(tipoWhatsApp('audio/mpeg')).toBe('audio');
     expect(tipoWhatsApp('application/pdf')).toBe('documento');
   });
+});
+
+test('detectarCategoriaPorMime (exibição no chat interno)', () => {
+  expect(detectarCategoriaPorMime('image/webp')).toBe('imagem');
+  expect(detectarCategoriaPorMime('video/mp4')).toBe('video');
+  expect(detectarCategoriaPorMime('audio/ogg')).toBe('audio');
+  expect(detectarCategoriaPorMime('application/pdf')).toBe('documento');
 });
