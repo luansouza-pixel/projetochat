@@ -42,14 +42,14 @@ describe('textos de resumo', () => {
     expect(textoDaSaida({ tipo: 'midia', midia: 'imagem', arquivoId: 1, legenda: 'peça' })).toBe('peça');
     expect(textoDaSaida({ tipo: 'midia', midia: 'documento', arquivoId: 1 })).toBe('[documento]');
     expect(textoDaSaida({ tipo: 'midia', midia: 'audio', arquivoId: 1 })).toBe('[áudio]');
-    expect(textoDaSaida({ tipo: 'localizacao', localizacao: { latitude: 1, longitude: 2, nome: 'Obra' } })).toBe('📍 Obra');
-    expect(textoDaSaida({ tipo: 'localizacao', localizacao: { latitude: 1, longitude: 2 } })).toBe('📍 Localização');
+    expect(textoDaSaida({ tipo: 'localizacao', localizacao: { latitude: 1, longitude: 2, nome: 'Obra' } })).toBe('[localização] Obra');
+    expect(textoDaSaida({ tipo: 'localizacao', localizacao: { latitude: 1, longitude: 2 } })).toBe('[localização]');
   });
   test('entrada', () => {
     const base = { wamid: 'w', de: '55', recebidaEm: new Date() };
     expect(textoDaEntrada({ ...base, tipo: 'texto', texto: 'oi' })).toBe('oi');
     expect(textoDaEntrada({ ...base, tipo: 'midia', texto: '[imagem]', midia: { tipo: 'imagem' } })).toBe('[imagem]');
-    expect(textoDaEntrada({ ...base, tipo: 'localizacao', localizacao: { latitude: 1, longitude: 2, nome: 'Obra' } })).toBe('📍 Obra');
+    expect(textoDaEntrada({ ...base, tipo: 'localizacao', localizacao: { latitude: 1, longitude: 2, nome: 'Obra' } })).toBe('[localização] Obra');
     expect(textoDaEntrada({ ...base, tipo: 'outro' })).toBe('');
   });
 });

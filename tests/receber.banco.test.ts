@@ -460,7 +460,7 @@ describe('mídia e localização recebidas', () => {
     const { provedor } = provedorComMidia();
     await receberMensagem(canal, msg(CADASTRADO, undefined, { tipo: 'localizacao', localizacao: { latitude: -23.5, longitude: -46.6, nome: 'Obra' } }), agora, provedor);
     const m = await prisma.mensagem.findFirstOrThrow({ where: { direcao: 'ENTRADA' } });
-    expect(m).toMatchObject({ tipo: 'localizacao', texto: '📍 Obra' });
+    expect(m).toMatchObject({ tipo: 'localizacao', texto: '[localização] Obra' });
     expect(m.conteudo).toEqual({ tipo: 'localizacao', localizacao: { latitude: -23.5, longitude: -46.6, nome: 'Obra' } });
   });
 

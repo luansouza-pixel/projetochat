@@ -58,7 +58,7 @@ export const MARCADORES_MIDIA: Record<TipoMidia, string> = {
   figurinha: '[figurinha]',
 };
 
-const textoLocalizacao = (l: Localizacao) => `📍 ${l.nome || 'Localização'}`;
+const textoLocalizacao = (l: Localizacao) => (l.nome ? `[localização] ${l.nome}` : '[localização]');
 
 /** Texto que representa a mensagem enviada (coluna texto, prévia da conversa) */
 export function textoDaSaida(c: ConteudoSaida): string {

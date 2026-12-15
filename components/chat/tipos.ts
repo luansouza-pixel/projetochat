@@ -1,6 +1,8 @@
 import type { Localizacao } from '../../lib/whatsapp/tipos';
 
-export type ArquivoResumo = { id: number; nome: string; mime: string; tamanho: number };
+import type { ArquivoResumo } from '../../lib/arquivosCliente';
+
+export type { ArquivoResumo };
 
 export type StatusConversa = 'BOT' | 'FILA' | 'ATIVO' | 'FINALIZADO';
 

@@ -3,6 +3,8 @@ import { api, formatarHora, useDados } from '../../lib/cliente';
 import { Icones } from '../Icones';
 import { useSessao } from '../Sessao';
 import { Botao, useUi } from '../ui';
+import { Compositor } from './Compositor';
+import { ConteudoMensagem } from './ConteudoMensagem';
 import { ModalFinalizar, ModalHistorico, ModalTransferir } from './ModaisChat';
 import { ResumoCliente } from './ResumoCliente';
 import type { ConversaDetalhe, MensagemChat } from './tipos';
@@ -71,12 +73,11 @@ export function AreaConversa({ conversaId, aoVoltar, aoMudar }: {
   const { sessao, pode } = useSessao();
   const conversa = useDados<ConversaDetalhe>(`/api/conversas/${conversaId}`, 10000);
   const { mensagens, mesclar } = useMensagens(conversaId);
-  const [texto, setTexto] = useState('');
   const [modoNota, setModoNota] = useState(false);
-  const [enviando, setEnviando] = useState(false);
   const [mostrarResumo, setMostrarResumo] = useState(!isMobile);
   const [modal, setModal] = useState<'historico' | 'transferir' | 'finalizar' | null>(null);
   const fimRef = useRef<HTMLDivElement>(null);
+  const areaRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     fimRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -114,20 +115,12 @@ export function AreaConversa({ conversaId, aoVoltar, aoMudar }: {
     }
   };
 
-  const enviar = async () => {
-    const conteudo = texto.trim();
-    if (!conteudo || enviando) return;
-    setEnviando(true);
-    try {
-      const nova = await api<MensagemChat>(`/api/conversas/${conversaId}/mensagens`, { corpo: { texto: conteudo, interna: modoNota } });
-      mesclar([nova]);
-      setTexto('');
-      setModoNota(false);
-    } catch (e) {
-      avisar((e as Error).message);
-    } finally {
-      setEnviando(false);
-    }
+  /** Envia texto, arquivo ou localização; erros sobem para o compositor, que mostra o aviso */
+  const enviar = async (corpo: Record<string, unknown>) => {
+    const nova = await api<MensagemChat>(`/api/conversas/${conversaId}/mensagens`, { corpo });
+    mesclar([nova]);
+    setModoNota(false);
+    return true;
   };
 
   const botaoTopo: React.CSSProperties = { display: 'flex', alignItems: 'center', gap: 6, padding: '7px 12px', borderRadius: 8, border: `1px solid ${cores.border}`, backgroundColor: cores.bgHover, color: cores.textMain, fontSize: 13, fontWeight: 600, cursor: 'pointer' };
@@ -176,7 +169,7 @@ export function AreaConversa({ conversaId, aoVoltar, aoMudar }: {
         </div>
 
         {/* MENSAGENS */}
-        <div style={{ flex: 1, overflowY: 'auto', padding: isMobile ? 16 : 24 }}>
+        <div ref={areaRef} style={{ flex: 1, overflowY: 'auto', padding: isMobile ? 16 : 24 }}>
           {mensagens.map((msg) => {
             if (msg.origem === 'SISTEMA') {
               return (
@@ -200,8 +193,8 @@ export function AreaConversa({ conversaId, aoVoltar, aoMudar }: {
                 <span style={{ fontSize: 11, color: cores.textMuted, marginBottom: 4, padding: '0 4px', fontWeight: 600 }}>
                   {msg.interna ? `📝 Nota interna • ${autor}` : autor}
                 </span>
-                <div style={{ padding: '11px 15px', borderRadius: 14, backgroundColor: fundo, color: corTexto, maxWidth: isMobile ? '86%' : '68%', lineHeight: 1.5, fontSize: 14, whiteSpace: 'pre-wrap', wordBreak: 'break-word', border: minha && !msg.interna ? 'none' : `1px solid ${cores.border}` }}>
-                  {msg.texto}
+                <div style={{ padding: '11px 15px', borderRadius: 14, backgroundColor: fundo, color: corTexto, maxWidth: isMobile ? '86%' : '68%', lineHeight: 1.5, fontSize: 14, wordBreak: 'break-word', border: minha && !msg.interna ? 'none' : `1px solid ${cores.border}` }}>
+                  <ConteudoMensagem mensagem={msg} corTexto={corTexto} />
                 </div>
                 <span style={{ fontSize: 10, color: msg.status === 'ERRO' ? cores.danger : cores.textMuted, marginTop: 3, padding: '0 4px', display: 'flex', alignItems: 'center', gap: 4 }}>
                   {formatarHora(msg.criadoEm)}
@@ -227,37 +220,30 @@ export function AreaConversa({ conversaId, aoVoltar, aoMudar }: {
               <p style={{ margin: 0, textAlign: 'center', color: cores.textMuted, fontSize: 13 }}>Seu perfil não permite assumir atendimentos.</p>
             )
           ) : podeResponder || pode('atendimento.responder') ? (
-            <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
-              <button
-                type="button"
-                title={modoNota ? 'Escrevendo nota interna (não vai ao cliente)' : 'Escrever nota interna'}
-                aria-pressed={modoNota}
-                onClick={() => setModoNota(!modoNota)}
-                style={{ background: modoNota ? cores.warning + '33' : 'none', border: 'none', borderRadius: 8, cursor: 'pointer', color: modoNota ? cores.warning : cores.textMuted, padding: 6, display: 'flex' }}
-              >
-                {Icones.nota}
-              </button>
-              <input
-                type="text"
-                value={texto}
-                onChange={(e) => setTexto(e.target.value)}
-                onKeyDown={(e) => e.key === 'Enter' && !e.shiftKey && enviar()}
-                disabled={!podeResponder && !modoNota}
-                placeholder={
-                  modoNota ? 'Nota interna (só a equipe vê)...' : podeResponder ? 'Digite sua mensagem...' : `Conversa com ${c.operador?.nome || 'outro operador'} — use nota interna`
-                }
-                style={{ flex: 1, padding: '12px 16px', borderRadius: 24, border: `1px solid ${modoNota ? cores.warning : cores.border}`, fontSize: 14, outline: 'none', backgroundColor: modoNota ? cores.bgNota : cores.bgHover, color: cores.textMain }}
-              />
-              <button
-                type="button"
-                aria-label="Enviar"
-                onClick={enviar}
-                disabled={enviando || (!podeResponder && !modoNota)}
-                style={{ width: 42, height: 42, flexShrink: 0, backgroundColor: modoNota ? cores.warning : cores.accent, color: '#FFF', border: 'none', borderRadius: '50%', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', opacity: enviando ? 0.6 : 1 }}
-              >
-                {Icones.enviar}
-              </button>
-            </div>
+            <Compositor
+              cor={modoNota ? cores.warning : cores.accent}
+              areaRef={areaRef}
+              somenteTexto={modoNota}
+              desativado={!podeResponder && !modoNota}
+              placeholder={
+                modoNota ? 'Nota interna (só a equipe vê)...' : podeResponder ? 'Digite sua mensagem...' : `Conversa com ${c.operador?.nome || 'outro operador'} — use nota interna`
+              }
+              estiloCampo={modoNota ? { border: `1px solid ${cores.warning}`, backgroundColor: cores.bgNota } : undefined}
+              antes={
+                <button
+                  type="button"
+                  title={modoNota ? 'Escrevendo nota interna (não vai ao cliente)' : 'Escrever nota interna'}
+                  aria-pressed={modoNota}
+                  onClick={() => setModoNota(!modoNota)}
+                  style={{ background: modoNota ? cores.warning + '33' : 'none', border: 'none', borderRadius: 8, cursor: 'pointer', color: modoNota ? cores.warning : cores.textMuted, padding: 6, display: 'flex' }}
+                >
+                  {Icones.nota}
+                </button>
+              }
+              aoEnviarTexto={(texto) => enviar({ texto, interna: modoNota })}
+              aoEnviarArquivo={(arquivo, legenda) => enviar({ arquivoId: arquivo.id, ...(legenda ? { texto: legenda } : {}) })}
+              aoEnviarLocalizacao={(localizacao) => enviar({ localizacao })}
+            />
           ) : (
             <p style={{ margin: 0, textAlign: 'center', color: cores.textMuted, fontSize: 13 }}>Somente leitura.</p>
           )}

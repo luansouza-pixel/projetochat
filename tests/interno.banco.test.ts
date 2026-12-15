@@ -68,5 +68,5 @@ test('localização chega no GET; inválida → 400; texto puro continua funcion
   expect((await enviar(ana.token, { destinatarioId: bia.id, texto: 'oi' })).status).toBe(201);
   const lista = await conversaCom(bia.token, ana.id);
   expect(lista.map((m) => m.tipo)).toEqual(['localizacao', 'texto']);
-  expect(lista[0]).toMatchObject({ texto: '📍 Obra', localizacao: { latitude: -23.5, longitude: -46.6, nome: 'Obra' }, arquivo: null });
+  expect(lista[0]).toMatchObject({ texto: '[localização] Obra', localizacao: { latitude: -23.5, longitude: -46.6, nome: 'Obra' }, arquivo: null });
 });

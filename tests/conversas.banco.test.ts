@@ -124,7 +124,7 @@ describe('enviar arquivo e localização', () => {
     const { token, id, empresaId, usuarioId } = await cenario({ acesso: 'ativado', status: 'ATIVO' });
     const ok = await enviar(id, token, { localizacao: { latitude: -23.5, longitude: -46.6, nome: 'Obra' } });
     expect(ok.status).toBe(201);
-    expect(ok.corpo).toMatchObject({ tipo: 'localizacao', texto: '📍 Obra', localizacao: { latitude: -23.5, longitude: -46.6, nome: 'Obra' }, arquivo: null });
+    expect(ok.corpo).toMatchObject({ tipo: 'localizacao', texto: '[localização] Obra', localizacao: { latitude: -23.5, longitude: -46.6, nome: 'Obra' }, arquivo: null });
 
     const ruim = await enviar(id, token, { localizacao: { latitude: 200, longitude: 0 } });
     expect(ruim.status).toBe(400);

@@ -308,7 +308,7 @@ describe('mídia e localização na fila', () => {
     const conversa = await conversaCom(1);
     const localizacao = { latitude: -23.5, longitude: -46.6, nome: 'Obra' };
     const msg = await enfileirar({ conversaId: conversa.id, origem: 'OPERADOR', conteudo: { tipo: 'localizacao', localizacao } });
-    expect(msg).toMatchObject({ tipo: 'localizacao', texto: '📍 Obra', arquivoId: null });
+    expect(msg).toMatchObject({ tipo: 'localizacao', texto: '[localização] Obra', arquivoId: null });
     const { envios, provedorPara } = provedorFalso();
     await processarFila(agora, provedorPara);
     expect(envios[0].conteudo).toEqual({ tipo: 'localizacao', localizacao });
