@@ -1,4 +1,8 @@
-import { beforeEach, expect, test } from 'vitest';
+import { mkdtempSync } from 'fs';
+import { tmpdir } from 'os';
+import path from 'path';
+import { beforeEach, describe, expect, test } from 'vitest';
+import { salvarArquivo } from '../lib/arquivos/armazenamento';
 import { MSG_AGUARDANDO_CODIGO } from '../lib/acesso/verificar';
 import { prisma } from '../lib/prisma';
 import { MSG_FORA_DA_JANELA, opcoesFila } from '../lib/whatsapp/fila';
@@ -35,7 +39,7 @@ async function cenario(opcoes: { acesso: 'ativado' | 'aguardando'; status: 'BOT'
       criadoEm: new Date(Date.now() - (opcoes.entradaHaHoras ?? 1) * 3600000),
     },
   });
-  return { conversa, token, id: String(conversa.id) };
+  return { conversa, token, usuarioId, empresaId, id: String(conversa.id) };
 }
 
 const statusDa = async (conversaId: number) => (await prisma.conversa.findUniqueOrThrow({ where: { id: conversaId } })).status;
@@ -82,4 +86,63 @@ test('o polling traz a mudança de status de mensagens que já estão na tela', 
     token,
   });
   expect(r.corpo).toEqual([expect.objectContaining({ id: saida.id, status: 'LIDA' })]);
+});
+
+describe('enviar arquivo e localização', () => {
+  const pdf = Buffer.from('%PDF-1.7 orçamento');
+  beforeEach(() => {
+    process.env.PASTA_ARQUIVOS = mkdtempSync(path.join(tmpdir(), 'arquivos-'));
+  });
+  const enviar = (id: string, token: string, corpo: unknown) => chamarRota(handlerMensagens, { metodo: 'POST', query: { id }, corpo, token });
+  const erro = (r: { corpo?: unknown }) => (r.corpo as { erro: string }).erro;
+
+  test('PDF do próprio usuário: 201 com tipo documento e resumo do arquivo, sem caminho', async () => {
+    const { token, id, usuarioId, empresaId } = await cenario({ acesso: 'ativado', status: 'ATIVO' });
+    const a = await salvarArquivo({ empresaId, dados: pdf, nome: 'orc.pdf', mime: 'application/pdf', enviadoPorId: usuarioId });
+    const r = await enviar(id, token, { arquivoId: a.id, texto: 'segue o orçamento' });
+    expect(r.status).toBe(201);
+    expect(r.corpo).toMatchObject({ tipo: 'documento', texto: 'segue o orçamento', arquivo: { id: a.id, nome: 'orc.pdf', mime: 'application/pdf', tamanho: pdf.length }, localizacao: null });
+    expect(JSON.stringify(r.corpo)).not.toContain(a.caminho);
+    expect(JSON.stringify(r.corpo)).not.toContain('conteudo');
+  });
+
+  test('arquivo de outro usuário ou já usado → 400 Arquivo inválido.', async () => {
+    const { token, id, empresaId, usuarioId } = await cenario({ acesso: 'ativado', status: 'ATIVO' });
+    const deOutro = await salvarArquivo({ empresaId, dados: pdf, nome: 'a.pdf', mime: 'application/pdf' });
+    let r = await enviar(id, token, { arquivoId: deOutro.id });
+    expect(r.status).toBe(400);
+    expect(erro(r)).toBe('Arquivo inválido.');
+
+    const meu = await salvarArquivo({ empresaId, dados: pdf, nome: 'b.pdf', mime: 'application/pdf', enviadoPorId: usuarioId });
+    expect((await enviar(id, token, { arquivoId: meu.id })).status).toBe(201);
+    r = await enviar(id, token, { arquivoId: meu.id });
+    expect(r.status).toBe(400);
+    expect(erro(r)).toBe('Arquivo inválido.');
+  });
+
+  test('localização válida, inválida e combinações proibidas', async () => {
+    const { token, id, empresaId, usuarioId } = await cenario({ acesso: 'ativado', status: 'ATIVO' });
+    const ok = await enviar(id, token, { localizacao: { latitude: -23.5, longitude: -46.6, nome: 'Obra' } });
+    expect(ok.status).toBe(201);
+    expect(ok.corpo).toMatchObject({ tipo: 'localizacao', texto: '📍 Obra', localizacao: { latitude: -23.5, longitude: -46.6, nome: 'Obra' }, arquivo: null });
+
+    const ruim = await enviar(id, token, { localizacao: { latitude: 200, longitude: 0 } });
+    expect(ruim.status).toBe(400);
+    expect(erro(ruim)).toBe('Localização inválida.');
+
+    expect((await enviar(id, token, { texto: 'oi', localizacao: { latitude: 1, longitude: 1 } })).status).toBe(400);
+    const a = await salvarArquivo({ empresaId, dados: pdf, nome: 'c.pdf', mime: 'application/pdf', enviadoPorId: usuarioId });
+    expect((await enviar(id, token, { arquivoId: a.id, localizacao: { latitude: 1, longitude: 1 } })).status).toBe(400);
+    expect((await enviar(id, token, { interna: true, arquivoId: a.id })).status).toBe(400);
+    expect((await enviar(id, token, {})).status).toBe(400);
+  });
+
+  test('o GET traz arquivo e localização no formato da tela', async () => {
+    const { token, id } = await cenario({ acesso: 'ativado', status: 'ATIVO' });
+    await enviar(id, token, { localizacao: { latitude: 1, longitude: 2 } });
+    const r = await chamarRota(handlerMensagens, { metodo: 'GET', query: { id }, token });
+    const ultima = (r.corpo as Record<string, unknown>[]).at(-1)!;
+    expect(ultima).toMatchObject({ tipo: 'localizacao', localizacao: { latitude: 1, longitude: 2 }, arquivo: null });
+    expect(ultima).not.toHaveProperty('conteudo');
+  });
 });

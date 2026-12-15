@@ -1,3 +1,7 @@
+import type { Localizacao } from '../../lib/whatsapp/tipos';
+
+export type ArquivoResumo = { id: number; nome: string; mime: string; tamanho: number };
+
 export type StatusConversa = 'BOT' | 'FILA' | 'ATIVO' | 'FINALIZADO';
 
 export type ConversaLista = {
@@ -32,6 +36,8 @@ export type MensagemChat = {
   erro: string | null;
   criadoEm: string;
   autor: { id: number; nome: string } | null;
+  arquivo: ArquivoResumo | null;
+  localizacao: Localizacao | null;
 };
 
 export type UsuarioResumo = { id: number; nome: string; ativo: boolean };

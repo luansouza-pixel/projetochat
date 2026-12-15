@@ -2,7 +2,11 @@ import { beforeEach, describe, expect, test } from 'vitest';
 import { MSG_AGUARDANDO_CODIGO, MSG_SEM_CADASTRO } from '../lib/acesso/verificar';
 import { prisma } from '../lib/prisma';
 import { enfileirar, MSG_ANTERIOR_A_INTEGRACAO, MSG_FORA_DA_JANELA, opcoesFila, processarFila } from '../lib/whatsapp/fila';
-import { ErroEnvio, type ProvedorWhatsApp } from '../lib/whatsapp/provedor';
+import { ErroEnvio, type AnexoSaida, type ProvedorWhatsApp } from '../lib/whatsapp/provedor';
+import { caminhoAbsoluto, salvarArquivo } from '../lib/arquivos/armazenamento';
+import { mkdtempSync, rmSync } from 'fs';
+import { tmpdir } from 'os';
+import path from 'path';
 import { textoDaSaida, type ConteudoSaida } from '../lib/whatsapp/tipos';
 import { autorizarNumero, criarEmpresaTeste, limparBanco } from './banco';
 
@@ -11,16 +15,16 @@ opcoesFila.processarAoEnfileirar = false;
 const agora = new Date('2026-12-12T12:00:00Z');
 const horasAtras = (h: number) => new Date(agora.getTime() - h * 3600000);
 
-type Envio = { para: string; conteudo: ConteudoSaida };
+type Envio = { para: string; conteudo: ConteudoSaida; anexo?: AnexoSaida };
 
 function provedorFalso(comportamento?: () => Promise<void>) {
   const envios: Envio[] = [];
   let seq = 0;
   const provedor: ProvedorWhatsApp = {
     baixarMidia: async () => { throw new Error('não usado neste teste'); },
-    async enviar(para, conteudo) {
+    async enviar(para, conteudo, anexo) {
       if (comportamento) await comportamento();
-      envios.push({ para, conteudo });
+      envios.push({ para, conteudo, ...(anexo ? { anexo } : {}) });
       return { wamid: `wamid.saida.${++seq}` };
     },
   };
@@ -260,5 +264,53 @@ describe('ordem das mensagens da conversa', () => {
     const { envios, provedorPara } = provedorFalso();
     await processarFila(agora, provedorPara);
     expect(envios.map((e) => textoDaSaida(e.conteudo))).toEqual(['a', 'b', 'c']);
+  });
+});
+
+describe('mídia e localização na fila', () => {
+  const pdf = Buffer.from('%PDF-1.7 orçamento');
+  beforeEach(() => {
+    process.env.PASTA_ARQUIVOS = mkdtempSync(path.join(tmpdir(), 'arquivos-'));
+  });
+
+  test('mídia: grava tipo, texto e arquivo; o provedor recebe os bytes', async () => {
+    const conversa = await conversaCom(1);
+    const arquivo = await salvarArquivo({ empresaId: conversa.empresaId, dados: pdf, nome: 'orc.pdf', mime: 'application/pdf' });
+    const msg = await enfileirar({ conversaId: conversa.id, origem: 'OPERADOR', conteudo: { tipo: 'midia', midia: 'documento', arquivoId: arquivo.id } });
+    expect(msg).toMatchObject({ tipo: 'documento', texto: '[documento]', arquivoId: arquivo.id });
+    expect((await prisma.conversa.findUniqueOrThrow({ where: { id: conversa.id } })).ultimaMensagem).toBe('[documento]');
+
+    const { envios, provedorPara } = provedorFalso();
+    await processarFila(agora, provedorPara);
+    expect(envios[0].conteudo).toEqual({ tipo: 'midia', midia: 'documento', arquivoId: arquivo.id });
+    expect(envios[0].anexo).toMatchObject({ mime: 'application/pdf', nome: 'orc.pdf' });
+    expect(envios[0].anexo!.dados.equals(pdf)).toBe(true);
+    expect((await prisma.mensagem.findUniqueOrThrow({ where: { id: msg.id } })).status).toBe('ENVIADA');
+  });
+
+  test('arquivo sumiu do disco: erro definitivo, sem novas tentativas', async () => {
+    const conversa = await conversaCom(1);
+    const arquivo = await salvarArquivo({ empresaId: conversa.empresaId, dados: pdf, nome: 'orc.pdf', mime: 'application/pdf' });
+    const msg = await enfileirar({ conversaId: conversa.id, origem: 'OPERADOR', conteudo: { tipo: 'midia', midia: 'documento', arquivoId: arquivo.id } });
+    rmSync(caminhoAbsoluto(arquivo.caminho));
+    const { envios, provedorPara } = provedorFalso();
+    await processarFila(agora, provedorPara);
+    expect(envios).toHaveLength(0);
+    expect(await prisma.mensagem.findUniqueOrThrow({ where: { id: msg.id } })).toMatchObject({
+      status: 'ERRO',
+      erro: 'Arquivo não encontrado.',
+      tentativas: 1,
+      proximaTentativaEm: null,
+    });
+  });
+
+  test('localização: tipo, resumo e envio', async () => {
+    const conversa = await conversaCom(1);
+    const localizacao = { latitude: -23.5, longitude: -46.6, nome: 'Obra' };
+    const msg = await enfileirar({ conversaId: conversa.id, origem: 'OPERADOR', conteudo: { tipo: 'localizacao', localizacao } });
+    expect(msg).toMatchObject({ tipo: 'localizacao', texto: '📍 Obra', arquivoId: null });
+    const { envios, provedorPara } = provedorFalso();
+    await processarFila(agora, provedorPara);
+    expect(envios[0].conteudo).toEqual({ tipo: 'localizacao', localizacao });
   });
 });

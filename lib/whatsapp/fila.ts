@@ -1,7 +1,8 @@
 import { Prisma, type Canal, type Mensagem, type OrigemMensagem } from '@prisma/client';
 import { motivoSemAcesso } from '../acesso/verificar';
+import { ErroArquivoAusente, lerArquivo } from '../arquivos/armazenamento';
 import { prisma } from '../prisma';
-import { ErroEnvio, provedorDoCanal, type ProvedorWhatsApp } from './provedor';
+import { ErroEnvio, MSG_ARQUIVO_AUSENTE, provedorDoCanal, type AnexoSaida, type ProvedorWhatsApp } from './provedor';
 import { textoDaSaida, type ConteudoSaida } from './tipos';
 
 // Fila de saída: toda mensagem para o WhatsApp é gravada como PENDENTE e enviada por processarFila(),
@@ -42,14 +43,18 @@ export async function enfileirar(dados: {
   conteudo: ConteudoSaida;
   autorId?: number;
 }): Promise<Mensagem> {
-  const texto = textoDaSaida(dados.conteudo);
+  const { conteudo } = dados;
+  const texto = textoDaSaida(conteudo);
+  const tipo = conteudo.tipo === 'midia' ? conteudo.midia : conteudo.tipo;
   const [mensagem] = await prisma.$transaction([
     prisma.mensagem.create({
       data: {
         conversaId: dados.conversaId,
         direcao: 'SAIDA',
         origem: dados.origem,
+        tipo,
         texto,
+        arquivoId: conteudo.tipo === 'midia' ? conteudo.arquivoId : null,
         conteudo: dados.conteudo,
         autorId: dados.autorId ?? null,
         status: 'PENDENTE',
@@ -181,8 +186,21 @@ async function enviarReservada(id: number, agora: Date, provedorPara: (canal: Ca
   const motivo = await motivoParaNaoEnviar(conversa, agora, conteudo.tipo === 'texto' && conteudo.acesso === true);
   if (motivo || !conversa.canal) return finalizar({ status: 'ERRO', erro: motivo ?? 'Conversa sem canal de WhatsApp.' });
 
+  // Mídia: os bytes saem do disco na hora do envio; sem o arquivo não adianta tentar de novo
+  let anexo: AnexoSaida | undefined;
+  if (conteudo.tipo === 'midia') {
+    const arquivo = await prisma.arquivo.findUnique({ where: { id: conteudo.arquivoId } });
+    try {
+      if (!arquivo) throw new ErroArquivoAusente();
+      anexo = { dados: await lerArquivo(arquivo), mime: arquivo.mime, nome: arquivo.nome };
+    } catch (erro) {
+      if (!(erro instanceof ErroArquivoAusente)) throw erro;
+      return finalizar({ status: 'ERRO', erro: MSG_ARQUIVO_AUSENTE, tentativas: mensagem.tentativas + 1 });
+    }
+  }
+
   try {
-    const { wamid } = await provedorPara(conversa.canal).enviar(conversa.contato.telefone, conteudo);
+    const { wamid } = await provedorPara(conversa.canal).enviar(conversa.contato.telefone, conteudo, anexo);
     return finalizar({ status: 'ENVIADA', externoId: wamid, erro: null });
   } catch (erro) {
     const texto = (erro as Error).message || 'Falha no envio';
