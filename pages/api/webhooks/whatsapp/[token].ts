@@ -37,7 +37,10 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
   const { mensagens, status } = lerWebhook(req.body);
 
   // O provedor só é criado quando realmente for usado (recusa direta a número não autorizado)
-  const provedor: ProvedorWhatsApp = { enviar: (para, conteudo) => provedorDoCanal(canal).enviar(para, conteudo) };
+  const provedor: ProvedorWhatsApp = {
+    enviar: (para, conteudo, anexo) => provedorDoCanal(canal).enviar(para, conteudo, anexo),
+    baixarMidia: (midia) => provedorDoCanal(canal).baixarMidia(midia),
+  };
 
   for (const st of status) {
     await aplicarStatus(st).catch((erro) => console.error('[webhook] falha ao aplicar status', erro));

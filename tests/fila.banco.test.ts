@@ -17,6 +17,7 @@ function provedorFalso(comportamento?: () => Promise<void>) {
   const envios: Envio[] = [];
   let seq = 0;
   const provedor: ProvedorWhatsApp = {
+    baixarMidia: async () => { throw new Error('não usado neste teste'); },
     async enviar(para, conteudo) {
       if (comportamento) await comportamento();
       envios.push({ para, conteudo });
@@ -223,6 +224,7 @@ describe('ordem das mensagens da conversa', () => {
     const segunda = await enfileirar({ conversaId: conversa.id, origem: 'OPERADOR', conteudo: texto('segunda') });
     const envios: string[] = [];
     const provedorPara = (): ProvedorWhatsApp => ({
+      baixarMidia: async () => { throw new Error('não usado neste teste'); },
       async enviar(_para, conteudo) {
         if (textoDaSaida(conteudo) === 'primeira') throw new ErroEnvio('instável', 500, false);
         envios.push(textoDaSaida(conteudo));
@@ -241,6 +243,7 @@ describe('ordem das mensagens da conversa', () => {
     const envios: string[] = [];
     let seq = 0;
     const provedorPara = (): ProvedorWhatsApp => ({
+      baixarMidia: async () => { throw new Error('não usado neste teste'); },
       async enviar(_para, conteudo) {
         if (textoDaSaida(conteudo) === 'primeira') await new Promise((r) => setTimeout(r, 80));
         envios.push(textoDaSaida(conteudo));

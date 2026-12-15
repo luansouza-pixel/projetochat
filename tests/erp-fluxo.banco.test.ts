@@ -20,7 +20,7 @@ opcoesFila.processarAoEnfileirar = false;
 
 const QUARTA_10H = new Date('2026-12-09T13:00:00Z');
 const TELEFONE = '5511988887777';
-const provedor: ProvedorWhatsApp = { enviar: async () => ({ wamid: `wamid.out.${Math.random()}` }) };
+const provedor: ProvedorWhatsApp = { enviar: async () => ({ wamid: `wamid.out.${Math.random()}` }), baixarMidia: async () => { throw new Error('não usado neste teste'); } };
 
 let erpUrl = '';
 let pedidos: { url: string; chave: string | undefined }[] = [];

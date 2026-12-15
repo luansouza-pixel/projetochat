@@ -26,6 +26,7 @@ function msg(de: string, texto: string | undefined, extra: Partial<MensagemEntra
 function provedorFalso() {
   const envios: { para: string; conteudo: ConteudoSaida }[] = [];
   const provedor: ProvedorWhatsApp = {
+    baixarMidia: async () => { throw new Error('não usado neste teste'); },
     async enviar(para, conteudo) {
       envios.push({ para, conteudo });
       return { wamid: `wamid.out.${envios.length}` };

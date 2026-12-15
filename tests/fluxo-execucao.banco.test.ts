@@ -20,6 +20,7 @@ const TELEFONE = '5511988887777';
 const BOAS_VINDAS = 'Olá, João Instalador! Este é o atendimento aos instaladores.';
 
 const provedor: ProvedorWhatsApp = {
+  baixarMidia: async () => { throw new Error('não usado neste teste'); },
   async enviar() {
     return { wamid: `wamid.out.${Math.random()}` };
   },

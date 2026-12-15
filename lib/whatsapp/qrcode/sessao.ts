@@ -23,7 +23,7 @@ export type SocketWhatsApp = {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   ev: { on(evento: string, fn: (dados: any) => void): void };
   user?: { id: string } | null;
-  sendMessage(jid: string, conteudo: { text: string }): Promise<{ key: { id?: string | null } } | undefined>;
+  sendMessage(jid: string, conteudo: Record<string, unknown>): Promise<{ key: { id?: string | null } } | undefined>;
   logout(): Promise<void>;
   end(erro?: Error): void;
 };

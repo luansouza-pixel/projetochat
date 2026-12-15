@@ -28,3 +28,9 @@ export const fabricaBaileys: FabricaSocket = async (pasta) => {
   });
   return { sock: sock as unknown as SocketWhatsApp, salvarCredenciais: saveCreds };
 };
+
+/** Baixa a mídia de uma mensagem recebida (WAMessage original guardada em MidiaEntrada.bruta) */
+export async function baixarMidiaBaileys(bruta: unknown): Promise<Buffer> {
+  const { downloadMediaMessage } = await import('baileys');
+  return (await downloadMediaMessage(bruta as Parameters<typeof downloadMediaMessage>[0], 'buffer', {})) as Buffer;
+}
