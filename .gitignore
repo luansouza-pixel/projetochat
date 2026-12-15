@@ -56,3 +56,6 @@ next-env.d.ts
 
 # Sessões do WhatsApp conectado por QR Code (dão acesso à conta)
 .whatsapp-sessao/
+
+# Fotos, áudios e documentos do chat (PASTA_ARQUIVOS)
+.arquivos/

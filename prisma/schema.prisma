@@ -42,6 +42,7 @@ model Empresa {
   configBot        ConfigBot?
   eventosBot       EventoBot[]
   integracaoErp    IntegracaoErp?
+  arquivos         Arquivo[]
 }
 
 model Filial {
@@ -154,6 +155,7 @@ model Usuario {
   internasRecebidas MensagemInterna[]   @relation("InternaDestinatario")
   auditoria       Auditoria[]
   autorizados     NumeroAutorizado[]
+  arquivos        Arquivo[]
 }
 
 model UsuarioFilial {
@@ -316,10 +318,13 @@ model Mensagem {
   enviandoDesde      DateTime?
   /// Conteúdo estruturado para o provedor (ConteudoSaida em lib/whatsapp/tipos.ts)
   conteudo   Json?
+  /// Foto, áudio, vídeo ou documento da mensagem (lib/arquivos)
+  arquivoId  Int?
   criadoEm   DateTime        @default(now())
 
   conversa Conversa @relation(fields: [conversaId], references: [id], onDelete: Cascade)
   autor    Usuario? @relation(fields: [autorId], references: [id], onDelete: SetNull)
+  arquivo  Arquivo? @relation(fields: [arquivoId], references: [id], onDelete: SetNull)
 
   @@index([conversaId, criadoEm])
   @@index([status, proximaTentativaEm])
@@ -330,15 +335,43 @@ model MensagemInterna {
   empresaId      Int
   remetenteId    Int
   destinatarioId Int
+  /// texto, imagem, video, audio, documento, localizacao
+  tipo           String   @default("texto")
   texto          String
+  arquivoId      Int?
+  /// Localização enviada: { tipo: "localizacao", localizacao }
+  conteudo       Json?
   lida           Boolean  @default(false)
   criadoEm       DateTime @default(now())
 
   empresa      Empresa @relation(fields: [empresaId], references: [id], onDelete: Cascade)
   remetente    Usuario @relation("InternaRemetente", fields: [remetenteId], references: [id], onDelete: Cascade)
   destinatario Usuario @relation("InternaDestinatario", fields: [destinatarioId], references: [id], onDelete: Cascade)
+  arquivo      Arquivo? @relation(fields: [arquivoId], references: [id], onDelete: SetNull)
 
   @@index([empresaId, remetenteId, destinatarioId])
+}
+
+/// Arquivo guardado em PASTA_ARQUIVOS (lib/arquivos/armazenamento.ts). Sem mensagem ligada há mais de 24h = apagado.
+model Arquivo {
+  id           Int      @id @default(autoincrement())
+  empresaId    Int
+  /// Nome original (só exibição; no disco o nome é gerado)
+  nome         String
+  mime         String
+  tamanho      Int
+  /// Relativo a PASTA_ARQUIVOS: "<empresaId>/<uuid>"
+  caminho      String   @unique
+  /// Quem subiu pelo painel; null = recebido do WhatsApp
+  enviadoPorId Int?
+  criadoEm     DateTime @default(now())
+
+  empresa           Empresa           @relation(fields: [empresaId], references: [id], onDelete: Cascade)
+  enviadoPor        Usuario?          @relation(fields: [enviadoPorId], references: [id], onDelete: SetNull)
+  mensagens         Mensagem[]
+  mensagensInternas MensagemInterna[]
+
+  @@index([empresaId, criadoEm])
 }
 
 model RespostaRapida {
