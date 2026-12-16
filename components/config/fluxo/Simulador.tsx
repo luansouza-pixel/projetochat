@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { api } from '../../../lib/cliente';
-import { textoProdutos } from '../../../lib/erp/mapear';
 import type { ProdutoErp, TabelaPreco } from '../../../lib/erp/tipos';
+import { montarResultadoConsulta } from '../../../lib/fluxo/consulta';
 import { avancar, continuarAposConsulta, type AcaoFluxo, type ResultadoConsultaFluxo, type ResultadoFluxo } from '../../../lib/fluxo/motor';
 import type { Definicao, EstadoFluxo } from '../../../lib/fluxo/tipos';
 import { Botao, useUi } from '../../ui';
@@ -17,7 +17,7 @@ async function consultar(busca: string, tabela: string): Promise<{ resultado: Re
   try {
     const r = await api<{ produtos: ProdutoErp[]; tabelas: TabelaPreco[] }>(`/api/erp/produtos?busca=${encodeURIComponent(busca)}`);
     const escolhida = r.tabelas.find((t) => t.codigo === tabela) ?? r.tabelas[0];
-    return { resultado: { texto: textoProdutos(r.produtos, escolhida, busca), encontrou: r.produtos.length > 0 } };
+    return { resultado: montarResultadoConsulta(r.produtos, escolhida, busca) };
   } catch (e) {
     return { resultado: { falhou: true }, erro: (e as Error).message };
   }

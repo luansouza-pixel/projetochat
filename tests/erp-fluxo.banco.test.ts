@@ -7,7 +7,7 @@ import { cifrar } from '../lib/cripto';
 import { limparCacheErp } from '../lib/erp/consultar';
 import { limparCacheParceiros } from '../lib/erp/parceiro';
 import { esquecerSessoesSankhya } from '../lib/erp/sankhya';
-import { TEXTO_CHAMANDO_ATENDENTE, TEXTO_CONSULTA_INDISPONIVEL } from '../lib/fluxo/motor';
+import { textoOpcoesProduto, TEXTO_CHAMANDO_ATENDENTE, TEXTO_CONSULTA_INDISPONIVEL } from '../lib/fluxo/motor';
 import type { Definicao } from '../lib/fluxo/tipos';
 import { prisma } from '../lib/prisma';
 import { chaveTelefone } from '../lib/telefone';
@@ -92,13 +92,14 @@ const saidasBot = async () =>
   (await prisma.mensagem.findMany({ where: { direcao: 'SAIDA', origem: 'BOT' }, orderBy: { id: 'asc' }, select: { texto: true } })).map((m) => m.texto);
 const conversa = () => prisma.conversa.findFirstOrThrow({ orderBy: { id: 'desc' } });
 
-test('encontrou: responde com o preço da tabela do passo e o disponível, e segue o fluxo', async () => {
+test('encontrou: responde com o preço da tabela do passo e o disponível, mostra as opções e "3" segue o fluxo', async () => {
   const { receber } = await cenario();
   await receber('oi');
   await receber('1001');
+  await receber('3');
   expect(await saidasBot()).toEqual([
     'Digite o código ou nome:',
-    'Encontrei este produto:\n\n*1001 - CABO 2,5MM*\nPreço de referência (PSCF 30%): R$ 132,93 / RL\nDisponível: 35 RL',
+    `Encontrei este produto:\n\n*1001 - CABO 2,5MM*\nPreço de referência (PSCF 30%): R$ 132,93 / RL\nDisponível: 35 RL\n\n${textoOpcoesProduto(false)}`,
     'Obrigado!',
   ]);
   expect((await conversa()).status).toBe('FINALIZADO');
@@ -115,6 +116,7 @@ test('não encontrou: avisa e continua no mesmo passo esperando outra busca', as
   expect(c.status).toBe('BOT');
   expect(c.fluxoEstado).toMatchObject({ passo: 'consulta' });
   await receber('1001');
+  await receber('3');
   expect((await saidasBot()).at(-1)).toBe('Obrigado!');
 });
 
@@ -208,9 +210,10 @@ test('parceiro ativo (ou número sem codParc): a consulta funciona como antes', 
     const { receber } = await cenarioSankhya(codParc);
     await receber('oi');
     await receber('1001');
+    await receber('3');
     expect(await saidasBot()).toEqual([
       'Digite o código ou nome:',
-      'Encontrei este produto:\n\n*1001 - CABO 2,5MM*\nPreço de referência (PSCF 30%): R$ 132,93 / RL\nDisponível: 35 RL',
+      `Encontrei este produto:\n\n*1001 - CABO 2,5MM*\nPreço de referência (PSCF 30%): R$ 132,93 / RL\nDisponível: 35 RL\n\n${textoOpcoesProduto(false)}`,
       'Obrigado!',
     ]);
   }

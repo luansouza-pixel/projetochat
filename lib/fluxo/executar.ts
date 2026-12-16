@@ -5,7 +5,7 @@ import { situacaoParceiro } from '../erp/parceiro';
 import { prisma } from '../prisma';
 import { enfileirar } from '../whatsapp/fila';
 import { consultarErp } from '../erp/consultar';
-import { textoProdutos } from '../erp/mapear';
+import { montarResultadoConsulta } from './consulta';
 import { avancar, continuarAposConsulta, type ContextoFluxo, type ResultadoConsultaFluxo, type ResultadoFluxo } from './motor';
 import type { Definicao, DestinoTransferencia, EstadoFluxo } from './tipos';
 
@@ -111,7 +111,7 @@ export async function resultadoConsulta(empresaId: number, busca: string, tabela
   try {
     const { produtos, config } = await consultarErp(empresaId, busca);
     const escolhida = config.tabelas.find((t) => t.codigo === tabela) ?? config.tabelas[0];
-    return { texto: textoProdutos(produtos, escolhida, busca), encontrou: produtos.length > 0 };
+    return montarResultadoConsulta(produtos, escolhida, busca);
   } catch (e) {
     console.error('[fluxo] consulta ao ERP falhou:', (e as Error).message);
     return { falhou: true };

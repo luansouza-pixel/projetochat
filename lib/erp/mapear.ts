@@ -233,19 +233,22 @@ export const formatarQuantidade = (n: number) => quantidade.format(n);
 /** Texto do WhatsApp com os produtos encontrados, mostrando o preço de uma tabela */
 export function textoProdutos(produtos: ProdutoErp[], tabela: TabelaPreco, busca: string): string {
   if (!produtos.length) return `Não encontrei produto para "${busca}". Confira o código ou tente outra parte do nome.`;
-  const linhas = produtos.map((p) => {
-    const unidade = p.unidade ? ` / ${p.unidade}` : '';
-    const preco = p.precos[tabela.codigo];
-    const qtd = (n: number | null) => (n === null ? 'consulte' : n > 0 ? `${formatarQuantidade(n)}${p.unidade ? ` ${p.unidade}` : ''}` : 'sem estoque');
-    const precoTexto = preco === null || preco === undefined ? 'sem preço nesta tabela' : `${formatarMoeda(preco)}${unidade}`;
-    // O orçamento usa a tabela do instalador no Sankhya: o preço da consulta é só referência
-    const partes = [`*${p.codigo} - ${p.nome}*`, `Preço de referência (${tabela.nome}): ${precoTexto}`];
-    if (p.estoquePorFilial?.length) {
-      for (const f of p.estoquePorFilial) partes.push(`${f.nome}: ${qtd(f.quantidade)}`);
-      partes.push(`Total disponível: ${qtd(p.estoque)}`);
-    } else partes.push(`Disponível: ${qtd(p.estoque)}`);
-    return partes.join('\n');
-  });
+  const linhas = produtos.map((p) => textoProduto(p, tabela));
   const titulo = produtos.length === 1 ? 'Encontrei este produto:' : `Encontrei ${produtos.length} produtos:`;
   return `${titulo}\n\n${linhas.join('\n\n')}`;
+}
+
+/** Bloco de um produto no WhatsApp: nome, preço de referência da tabela e disponível (por filial, quando houver) */
+export function textoProduto(p: ProdutoErp, tabela: TabelaPreco): string {
+  const unidade = p.unidade ? ` / ${p.unidade}` : '';
+  const preco = p.precos[tabela.codigo];
+  const qtd = (n: number | null) => (n === null ? 'consulte' : n > 0 ? `${formatarQuantidade(n)}${p.unidade ? ` ${p.unidade}` : ''}` : 'sem estoque');
+  const precoTexto = preco === null || preco === undefined ? 'sem preço nesta tabela' : `${formatarMoeda(preco)}${unidade}`;
+  // O orçamento usa a tabela do instalador no Sankhya: o preço da consulta é só referência
+  const partes = [`*${p.codigo} - ${p.nome}*`, `Preço de referência (${tabela.nome}): ${precoTexto}`];
+  if (p.estoquePorFilial?.length) {
+    for (const f of p.estoquePorFilial) partes.push(`${f.nome}: ${qtd(f.quantidade)}`);
+    partes.push(`Total disponível: ${qtd(p.estoque)}`);
+  } else partes.push(`Disponível: ${qtd(p.estoque)}`);
+  return partes.join('\n');
 }

@@ -1,4 +1,4 @@
-import type { Definicao, DestinoTransferencia, EstadoFluxo, Passo, PassoConsultaProduto, PassoMenu } from './tipos';
+import type { Definicao, DestinoTransferencia, EstadoFluxo, Passo, PassoConsultaProduto, PassoMenu, ProdutoConsulta } from './tipos';
 
 // Motor do fluxo do bot. Função pura: a mesma roda nas conversas do WhatsApp (lib/fluxo/executar.ts)
 // e no simulador da tela, no navegador.
@@ -10,6 +10,7 @@ export const TEXTO_RESPOSTA_VAZIA = 'Não entendi. Responda com uma mensagem de 
 export const TEXTO_CHAMANDO_ATENDENTE = 'Vou chamar um atendente para te ajudar.';
 export const TEXTO_CONSULTA_INDISPONIVEL = 'O sistema de consulta de produtos está indisponível no momento.';
 export const TEXTO_VOLTAR_MENU = 'Digite *menu* para voltar ao início.';
+export const TEXTO_RODAPE_LISTA = 'Responda com o número ou faça outra busca.';
 const FUSO = 'America/Sao_Paulo';
 
 /** consultar = quem chamou busca no ERP e devolve o resultado em continuarAposConsulta (o motor é síncrono) */
@@ -17,8 +18,11 @@ export type AcaoFluxo =
   | { tipo: 'transferir'; destino: DestinoTransferencia }
   | { tipo: 'encerrar' }
   | { tipo: 'consultar'; busca: string; tabela: string };
-/** Resultado da consulta ao ERP: o texto já formatado, ou falha (ERP fora do ar / integração desligada) */
-export type ResultadoConsultaFluxo = { texto: string; encontrou: boolean } | { falhou: true };
+/**
+ * Resultado da consulta ao ERP: o texto já formatado e os produtos (para a lista e o detalhe),
+ * ou falha (ERP fora do ar / integração desligada)
+ */
+export type ResultadoConsultaFluxo = { texto: string; encontrou: boolean; produtos?: ProdutoConsulta[] } | { falhou: true };
 export type ResultadoFluxo = { estado: EstadoFluxo; saidas: string[]; acao?: AcaoFluxo };
 export type ContextoFluxo = { fluxoId: number; versao: number; agora: Date; nome: string; vendedor: string | null };
 
@@ -34,6 +38,15 @@ export function preencherTexto(texto: string, variaveis: Record<string, string>,
     if (chave === 'vendedor') return ctx.vendedor ?? '';
     return variaveis[chave] ?? '';
   });
+}
+
+/** Opções depois do detalhe de um produto. A numeração não muda quando "Adicionar ao orçamento" não aparece. */
+export function textoOpcoesProduto(comOrcamento: boolean): string {
+  return ['O que deseja fazer?', ...(comOrcamento ? ['1. Adicionar ao orçamento'] : []), '2. Nova consulta', '3. Menu'].join('\n');
+}
+
+export function textoListaProdutos(produtos: ProdutoConsulta[]): string {
+  return `Encontrei ${produtos.length} produtos:\n\n${produtos.map((p, i) => `${i + 1}. ${p.codigo} - ${p.nome}`).join('\n')}\n\n${TEXTO_RODAPE_LISTA}`;
 }
 
 export function textoDoMenu(p: PassoMenu, preencher: (t: string) => string): string {
@@ -63,6 +76,7 @@ function criarExecucao(definicao: Definicao, novo: EstadoFluxo, ctx: ContextoFlu
     let id = inicio;
     let automaticos = 0;
     novo.erros = 0;
+    delete novo.consulta;
     for (;;) {
       const p = id ? passos.get(id) : undefined;
       if (!p) return chamarAtendente();
@@ -95,6 +109,9 @@ function criarExecucao(definicao: Definicao, novo: EstadoFluxo, ctx: ContextoFlu
           saidas.push(preencher(p.texto));
           novo.passo = null;
           return { estado: novo, saidas, acao: { tipo: 'encerrar' } };
+        default:
+          // Tipo que este motor não conhece (fluxo gravado por versão mais nova): equipe assume
+          return chamarAtendente();
       }
     }
     return chamarAtendente();
@@ -146,6 +163,31 @@ export function avancar(definicao: Definicao, estado: EstadoFluxo | null, entrad
   if (atual!.tipo === 'consulta_produto') {
     if (!texto) return invalida(`${TEXTO_RESPOSTA_VAZIA}\n\n${preencher(atual!.texto)}`);
     const consulta = atual as PassoConsultaProduto;
+    const comOrcamento = Boolean(consulta.orcamento);
+    const anterior = novo.consulta;
+    const numero = /^\d{1,2}$/.test(texto) ? Number(texto) : null;
+
+    // Detalhe na tela: espera uma das opções (texto que não é número é outra busca)
+    if (anterior?.escolhido && numero !== null) {
+      if (numero === 1 && comOrcamento) {
+        novo.variaveis.produtoEscolhido = anterior.escolhido;
+        return executarDesde(consulta.orcamento!);
+      }
+      if (numero === 2) return executarDesde(consulta.id);
+      if (numero === 3) return executarDesde(consulta.proximo);
+      return invalida(`${TEXTO_INVALIDO}\n\n${textoOpcoesProduto(comOrcamento)}`);
+    }
+    // Lista na tela: número escolhe o produto (código com mais dígitos é outra busca)
+    if (anterior && !anterior.escolhido && numero !== null) {
+      const escolhido = anterior.produtos[numero - 1];
+      if (!escolhido) return invalida(`${TEXTO_INVALIDO}\n\n${textoListaProdutos(anterior.produtos)}`);
+      novo.consulta = { produtos: anterior.produtos, escolhido: escolhido.codigo };
+      novo.erros = 0;
+      saidas.push(`${escolhido.detalhe}\n\n${textoOpcoesProduto(comOrcamento)}`);
+      return { estado: novo, saidas };
+    }
+
+    delete novo.consulta;
     novo.variaveis.produto = texto;
     // Continua parado neste passo até quem chamou devolver o resultado em continuarAposConsulta
     return { estado: novo, saidas, acao: { tipo: 'consultar', busca: texto, tabela: consulta.tabela } };
@@ -173,9 +215,24 @@ export function continuarAposConsulta(definicao: Definicao, estado: EstadoFluxo,
   }
   if (!resultado.encontrou) {
     saidas.push(`${resultado.texto}\n\n${TEXTO_VOLTAR_MENU}`);
+    delete novo.consulta;
     novo.passo = passo.id;
     return { estado: novo, saidas };
   }
-  saidas.push(resultado.texto);
-  return executarDesde(passo.proximo);
+  const produtos = resultado.produtos;
+  // Sem a lista de produtos (quem chamou não mandou): mostra o texto e segue, como antes
+  if (!produtos?.length) {
+    saidas.push(resultado.texto);
+    return executarDesde(passo.proximo);
+  }
+  novo.passo = passo.id;
+  novo.erros = 0;
+  if (produtos.length === 1) {
+    novo.consulta = { produtos, escolhido: produtos[0].codigo };
+    saidas.push(`Encontrei este produto:\n\n${produtos[0].detalhe}\n\n${textoOpcoesProduto(Boolean(passo.orcamento))}`);
+  } else {
+    novo.consulta = { produtos };
+    saidas.push(textoListaProdutos(produtos));
+  }
+  return { estado: novo, saidas };
 }

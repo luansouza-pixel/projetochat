@@ -24,7 +24,14 @@ export type PassoEncerrar = PassoBase & { tipo: 'encerrar'; texto: string };
  * da tabela escolhida e a quantidade disponível, e segue para o próximo passo. Não encontrou: pede outro texto.
  * ERP fora do ar: avisa e passa para o departamento padrão.
  */
-export type PassoConsultaProduto = PassoBase & { tipo: 'consulta_produto'; texto: string; tabela: string; proximo: string | null };
+export type PassoConsultaProduto = PassoBase & {
+  tipo: 'consulta_produto';
+  texto: string;
+  tabela: string;
+  proximo: string | null;
+  /** Passo de orçamento da opção "Adicionar ao orçamento" no detalhe do produto; sem ele, a opção não aparece */
+  orcamento?: string | null;
+};
 
 export type Passo = PassoMensagem | PassoMenu | PassoPergunta | PassoTransferir | PassoHorario | PassoEncerrar | PassoConsultaProduto;
 export type TipoPasso = Passo['tipo'];
@@ -41,7 +48,12 @@ export type EstadoFluxo = {
   /** Respostas inválidas seguidas no passo atual */
   erros: number;
   atualizadoEm: string;
+  /** Passo de consulta: produtos da última busca (lista) e o escolhido (detalhe com as opções) */
+  consulta?: { produtos: ProdutoConsulta[]; escolhido?: string };
 };
+
+/** Produto achado numa consulta do bot; detalhe = texto pronto (preço de referência e estoque) */
+export type ProdutoConsulta = { codigo: string; nome: string; unidade: string | null; detalhe: string };
 
 export const TIPOS_PASSO: TipoPasso[] = ['mensagem', 'menu', 'pergunta', 'consulta_produto', 'transferir', 'horario', 'encerrar'];
 /** produto = último texto procurado num passo de consulta */
