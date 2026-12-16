@@ -9,7 +9,8 @@ import { ErroErp, type ConfigErp, type CredenciaisErp, type ResultadoConsulta } 
 const GATEWAY = 'https://api.sankhya.com.br';
 const SESSAO_MS = 20 * 60 * 1000;
 
-type Sessao = { tipo: 'bearer' | 'jsession'; valor: string; expira: number };
+/** xToken: no modo OAuth o gateway exige o X-Token também nas chamadas depois do login */
+type Sessao = { tipo: 'bearer' | 'jsession'; valor: string; expira: number; xToken?: string };
 const g = globalThis as unknown as { __sessoesSankhya?: Map<string, Sessao> };
 const sessoes = (g.__sessoesSankhya ??= new Map());
 
@@ -50,6 +51,15 @@ function mensagemSankhya(corpo: unknown): string {
   return msg;
 }
 
+const basicAuth = (id: string, segredo: string) => Buffer.from(`${id}:${segredo}`).toString('base64');
+
+/** Tira de um texto de erro qualquer credencial que o Sankhya tenha devolvido (nunca mostrar segredo na tela) */
+function semSegredos(texto: string, cred: CredenciaisErp): string {
+  const valores: string[] = Object.values(cred).filter((v): v is string => typeof v === 'string' && v.length >= 4);
+  if (cred.clientId && cred.clientSecret) valores.push(basicAuth(cred.clientId, cred.clientSecret));
+  return valores.sort((a, b) => b.length - a.length).reduce((t, v) => t.split(v).join('***'), texto);
+}
+
 async function entrar(config: ConfigErp, cred: CredenciaisErp): Promise<Sessao> {
   const { modo } = config.sankhya;
   if (modo === 'gateway') {
@@ -59,20 +69,30 @@ async function entrar(config: ConfigErp, cred: CredenciaisErp): Promise<Sessao> 
       headers: { token: cred.token, appkey: cred.appkey, username: cred.usuario, password: cred.senha },
     });
     const token = (r.corpo as { bearerToken?: string } | null)?.bearerToken;
-    if (r.status >= 400 || !token) throw new ErroErp(`O Sankhya recusou o login (HTTP ${r.status}): ${trecho(r.texto) || 'sem detalhes'}`);
+    if (r.status >= 400 || !token) throw new ErroErp(`O Sankhya recusou o login (HTTP ${r.status}): ${semSegredos(trecho(r.texto), cred) || 'sem detalhes'}`);
     return { tipo: 'bearer', valor: token, expira: Date.now() + SESSAO_MS };
   }
   if (modo === 'oauth') {
     if (!cred.token || !cred.clientId || !cred.clientSecret) throw new ErroErp('Informe X-Token, client ID e client secret do Sankhya.');
-    const r = await chamarErp(`${GATEWAY}/authenticate`, {
+    const url = `${GATEWAY}/authenticate`;
+    const tipoForm = 'application/x-www-form-urlencoded';
+    // Formato da collection: client ID/secret em Basic Auth. Contas antigas aceitam só no corpo: tenta uma vez.
+    let r = await chamarErp(url, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'X-Token': cred.token },
-      body: new URLSearchParams({ grant_type: 'client_credentials', client_id: cred.clientId, client_secret: cred.clientSecret }).toString(),
+      headers: { 'Content-Type': tipoForm, 'X-Token': cred.token, Authorization: `Basic ${basicAuth(cred.clientId, cred.clientSecret)}` },
+      body: 'grant_type=client_credentials',
     });
+    if (r.status === 400 || r.status === 401) {
+      r = await chamarErp(url, {
+        method: 'POST',
+        headers: { 'Content-Type': tipoForm, 'X-Token': cred.token },
+        body: new URLSearchParams({ grant_type: 'client_credentials', client_id: cred.clientId, client_secret: cred.clientSecret }).toString(),
+      });
+    }
     const c = r.corpo as { access_token?: string; expires_in?: number } | null;
-    if (r.status >= 400 || !c?.access_token) throw new ErroErp(`O Sankhya recusou o login (HTTP ${r.status}): ${trecho(r.texto) || 'sem detalhes'}`);
+    if (r.status >= 400 || !c?.access_token) throw new ErroErp(`O Sankhya recusou o login (HTTP ${r.status}): ${semSegredos(trecho(r.texto), cred) || 'sem detalhes'}`);
     const validade = c.expires_in ? Math.max(60, c.expires_in - 60) * 1000 : SESSAO_MS;
-    return { tipo: 'bearer', valor: c.access_token, expira: Date.now() + validade };
+    return { tipo: 'bearer', valor: c.access_token, expira: Date.now() + validade, xToken: cred.token };
   }
   if (!config.sankhya.url) throw new ErroErp('Informe o endereço do servidor Sankhya (ex.: http://10.0.0.5:8180).');
   if (!cred.usuario || !cred.senha) throw new ErroErp('Informe o usuário e a senha do Sankhya.');
@@ -92,6 +112,7 @@ async function executar(config: ConfigErp, sessao: Sessao, sql: string) {
   const cabecalhos: Record<string, string> = { 'Content-Type': 'application/json' };
   if (sessao.tipo === 'bearer') cabecalhos.Authorization = `Bearer ${sessao.valor}`;
   else cabecalhos.Cookie = `JSESSIONID=${sessao.valor}`;
+  if (sessao.xToken) cabecalhos['X-Token'] = sessao.xToken;
   return chamarErp(urlServico(config, 'DbExplorerSP.executeQuery', sessao), {
     method: 'POST',
     headers: cabecalhos,
@@ -121,7 +142,7 @@ export async function consultarSankhya(empresaId: number, config: ConfigErp, cre
   const corpo = r.corpo as RespostaConsulta | null;
   if (r.status >= 400 && !corpo) throw new ErroErp(`O Sankhya respondeu HTTP ${r.status}: ${trecho(r.texto) || 'sem detalhes'}`);
   if (!corpo || corpo.status !== '1') {
-    const motivo = mensagemSankhya(corpo) || trecho(r.texto) || 'sem detalhes';
+    const motivo = semSegredos(mensagemSankhya(corpo) || trecho(r.texto), cred) || 'sem detalhes';
     throw new ErroErp(`O Sankhya recusou a consulta: ${motivo}`);
   }
   const colunas = (corpo.responseBody?.fieldsMetadata ?? []).map((c) => String(c.name ?? ''));
