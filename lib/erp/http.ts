@@ -1,4 +1,4 @@
-import { ErroErp } from './tipos';
+import { ErroConexaoErp, ErroErp } from './tipos';
 
 // Chamada HTTP ao ERP com tempo limite e mensagens de erro que dizem o que conferir na tela.
 
@@ -20,11 +20,11 @@ export async function chamarErp(url: string, init: RequestInit & { rotulo?: stri
     resposta = await fetch(endereco, { ...init, signal: AbortSignal.timeout(TEMPO_LIMITE_ERP_MS), redirect: 'follow', cache: 'no-store' });
   } catch (e) {
     const erro = e as Error & { cause?: { code?: string } };
-    if (erro.name === 'TimeoutError') throw new ErroErp(`O ERP não respondeu em ${TEMPO_LIMITE_ERP_MS / 1000} segundos (${endereco.host}).`);
+    if (erro.name === 'TimeoutError') throw new ErroConexaoErp(`O ERP não respondeu em ${TEMPO_LIMITE_ERP_MS / 1000} segundos (${endereco.host}).`);
     const codigo = erro.cause?.code;
-    if (codigo === 'ENOTFOUND') throw new ErroErp(`Servidor não encontrado: ${endereco.host}. Confira o endereço.`);
-    if (codigo === 'ECONNREFUSED') throw new ErroErp(`Conexão recusada por ${endereco.host}. O serviço está ligado nessa porta?`);
-    throw new ErroErp(`Não foi possível conectar a ${endereco.host}${codigo ? ` (${codigo})` : ''}.`);
+    if (codigo === 'ENOTFOUND') throw new ErroConexaoErp(`Servidor não encontrado: ${endereco.host}. Confira o endereço.`);
+    if (codigo === 'ECONNREFUSED') throw new ErroConexaoErp(`Conexão recusada por ${endereco.host}. O serviço está ligado nessa porta?`);
+    throw new ErroConexaoErp(`Não foi possível conectar a ${endereco.host}${codigo ? ` (${codigo})` : ''}.`);
   }
 
   const texto = await resposta.text();

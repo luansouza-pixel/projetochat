@@ -33,15 +33,20 @@ export function abrirCarrinho(d: { empresaId: number; numeroAutorizadoId: number
   });
 }
 
-async function emMontagem(orcamentoId: number) {
-  const o = await prisma.orcamento.findUnique({ where: { id: orcamentoId }, select: { status: true } });
+/** empresaId: quando informado, orçamento de outra empresa é tratado como inexistente */
+async function emMontagem(orcamentoId: number, empresaId?: number) {
+  const o = await prisma.orcamento.findFirst({ where: { id: orcamentoId, ...(empresaId ? { empresaId } : {}) }, select: { status: true } });
   if (!o || o.status !== 'RASCUNHO') throw new ErroOrcamento('Este orçamento não está mais em montagem.');
 }
 
 /** Adiciona o produto; se já está no carrinho, soma a quantidade. No máximo 30 produtos diferentes. */
-export async function adicionarItem(orcamentoId: number, item: { codProd: number; descricao: string; unidade: string | null; quantidade: number }): Promise<void> {
+export async function adicionarItem(
+  orcamentoId: number,
+  item: { codProd: number; descricao: string; unidade: string | null; quantidade: number },
+  empresaId?: number,
+): Promise<void> {
   if (!Number.isFinite(item.quantidade) || item.quantidade <= 0) throw new ErroOrcamento('Quantidade inválida.');
-  await emMontagem(orcamentoId);
+  await emMontagem(orcamentoId, empresaId);
   await prisma.$transaction(async (tx) => {
     const existente = await tx.orcamentoItem.findFirst({ where: { orcamentoId, codProd: item.codProd } });
     if (existente) {
@@ -63,12 +68,12 @@ export async function adicionarItem(orcamentoId: number, item: { codProd: number
   });
 }
 
-export async function removerItem(orcamentoId: number, codProd: number): Promise<void> {
-  await emMontagem(orcamentoId);
+export async function removerItem(orcamentoId: number, codProd: number, empresaId?: number): Promise<void> {
+  await emMontagem(orcamentoId, empresaId);
   await prisma.orcamentoItem.deleteMany({ where: { orcamentoId, codProd } });
 }
 
 /** Desiste do carrinho (fica no histórico como CANCELADO) */
-export async function cancelarCarrinho(orcamentoId: number): Promise<void> {
-  await prisma.orcamento.updateMany({ where: { id: orcamentoId, status: { in: ['RASCUNHO', 'ERRO'] } }, data: { status: 'CANCELADO' } });
+export async function cancelarCarrinho(orcamentoId: number, empresaId?: number): Promise<void> {
+  await prisma.orcamento.updateMany({ where: { id: orcamentoId, ...(empresaId ? { empresaId } : {}), status: { in: ['RASCUNHO', 'ERRO'] } }, data: { status: 'CANCELADO' } });
 }

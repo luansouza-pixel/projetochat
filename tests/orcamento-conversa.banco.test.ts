@@ -56,11 +56,11 @@ const PRODUTOS: Record<string, unknown[][]> = {
   FITA: [[555, 'FITA ISOLANTE', 'UN', 100, 9.9]],
 };
 
-type Sankhya = { incluirNota: number; falharInclusao: boolean };
+type Sankhya = { incluirNota: number; falharInclusao: boolean; parceiroErro: boolean };
 let sankhya: Sankhya;
 
 function sankhyaFalso() {
-  sankhya = { incluirNota: 0, falharInclusao: false };
+  sankhya = { incluirNota: 0, falharInclusao: false, parceiroErro: false };
   vi.stubGlobal('fetch', async (url: URL | string, init: RequestInit = {}) => {
     const json = (dados: unknown) => new Response(JSON.stringify(dados), { status: 200, headers: { 'Content-Type': 'application/json' } });
     const registros = (campos: string[], linhas: unknown[][]) =>
@@ -83,6 +83,7 @@ function sankhyaFalso() {
     const dataSet = corpo.requestBody?.dataSet;
     switch (dataSet?.rootEntity) {
       case 'Parceiro':
+        if (sankhya.parceiroErro) return json({ status: '0', statusMessage: 'Erro interno do Sankhya' });
         return registros(['CODPARC', 'ATIVO', 'BLOQUEAR'], [[77, 'S', 'N']]);
       case 'CabecalhoNota':
         return registros(['NUNOTA', 'VLRNOTA'], [[dataSet.criteria.parameter[0].$, '1234.5']]);
@@ -213,7 +214,7 @@ test('erro do Sankhya ao confirmar: orçamento em ERRO e conversa com o vendedor
   expect(o.status).toBe('ERRO');
   expect((await textos()).at(-1)).toBe(TEXTOS_ORCAMENTO.erroGravar);
   expect(await ultimaConversa()).toMatchObject({ status: 'FILA', operadorId: vendedorId });
-  expect(await notaInterna()).toBe(`Orçamento #${o.id} com erro: ${o.erro}`);
+  expect(await notaInterna()).toBe(`Orçamento #${o.id} com erro: ${o.erro}. Pode ter sido gravado: procure "FutureChat #${o.id}" no Sankhya antes de refazer.`);
 });
 
 test('carrinho em aberto é retomado em outra conversa', async () => {
@@ -276,4 +277,45 @@ test('simulação nunca grava no Sankhya nem no banco', async () => {
   expect(r.fim).toBe('proximo');
   expect(sankhya.incluirNota).toBe(0);
   expect(await prisma.orcamento.count()).toBe(0);
+});
+
+test('orçamento que não foi gravado é oferecido de novo e "Tentar gravar de novo" grava', async () => {
+  const { receber } = await cenario();
+  await ateOResumo(receber);
+  sankhya.falharInclusao = true;
+  await receber('1');
+  expect((await prisma.orcamento.findFirstOrThrow()).status).toBe('ERRO');
+  await prisma.conversa.updateMany({ data: { status: 'FINALIZADO', finalizadaEm: AGORA } });
+  sankhya.falharInclusao = false;
+
+  await receber('oi');
+  await receber('1');
+  expect((await textos()).at(-1)).toBe('Seu último orçamento (1 item) não foi gravado no Sankhya.\n1. Tentar gravar de novo\n2. Começar outro');
+  await receber('1');
+  expect(await prisma.orcamento.findFirstOrThrow()).toMatchObject({ status: 'ENVIADO', nunota: 5002 });
+  expect(await prisma.orcamento.count()).toBe(1);
+});
+
+test('Sankhya não confirma o parceiro: o orçamento não começa e a conversa vai para a equipe', async () => {
+  const { receber, departamentoId } = await cenario();
+  sankhya.parceiroErro = true;
+  await receber('oi');
+  await receber('1');
+  expect((await textos()).at(-1)).toBe(TEXTOS_ORCAMENTO.parceiroIndisponivel);
+  expect(await ultimaConversa()).toMatchObject({ status: 'FILA', departamentoId, operadorId: null });
+  expect(await prisma.orcamento.count()).toBe(0);
+});
+
+test('simulação com subestado adulterado não mexe em orçamento de nenhuma empresa', async () => {
+  const { empresaId, numeroId } = await cenario();
+  const { empresaId: outra } = await criarEmpresaTeste();
+  const alvo = await prisma.orcamento.create({ data: { empresaId: outra, status: 'RASCUNHO' } });
+  const passo = DEF.passos.find((p) => p.id === 'orc')!;
+  const autorizado = { id: numeroId, nome: 'Instalador Teste', codParc: 1, testador: true, filialId: null, vendedorId: null };
+  const base = { conversaId: 0, empresaId, autorizado, passo: passo as never, variaveis: {}, agora: AGORA, simulacao: true };
+  for (const subestado of [{ etapa: 'retomar', orcamentoId: alvo.id }, { etapa: 'quantidade', orcamentoId: alvo.id, produto: { codigo: '1', nome: 'X', unidade: null, estoque: null, detalhe: '' } }, { etapa: 'mais' }]) {
+    for (const texto of ['2', '4', '10']) await conduzirOrcamento({ ...base, texto, subestado });
+  }
+  expect(await prisma.orcamento.findUniqueOrThrow({ where: { id: alvo.id } })).toMatchObject({ status: 'RASCUNHO' });
+  expect(await prisma.orcamentoItem.count()).toBe(0);
 });

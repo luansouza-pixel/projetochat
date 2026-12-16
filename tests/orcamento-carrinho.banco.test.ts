@@ -71,6 +71,16 @@ describe('carrinho do orçamento', () => {
     expect(await prisma.orcamentoItem.count({ where: { orcamentoId: id } })).toBe(30);
   });
 
+  test('carrinho de outra empresa não é alterado nem cancelado', async () => {
+    const { empresaId, numeroId } = await cenario();
+    const { empresaId: outra } = await criarEmpresaTeste();
+    const { id } = await abrirCarrinho({ empresaId, numeroAutorizadoId: numeroId, conversaId: null, codParc: 77 });
+    await expect(adicionarItem(id, cabo, outra)).rejects.toThrow('Este orçamento não está mais em montagem.');
+    await cancelarCarrinho(id, outra);
+    await removerItem(id, 10234, outra).catch(() => undefined);
+    expect((await prisma.orcamento.findUniqueOrThrow({ where: { id } })).status).toBe('RASCUNHO');
+  });
+
   test('orçamento que já saiu do rascunho não aceita itens', async () => {
     const { empresaId, numeroId } = await cenario();
     const { id } = await abrirCarrinho({ empresaId, numeroAutorizadoId: numeroId, conversaId: null, codParc: 77 });
@@ -108,6 +118,19 @@ describe('PDF do orçamento', () => {
     expect(await status(arquivoVisivel(await usuario(empresaId, ['orcamentos.ver']), pdf.id))).toBe('ok');
     expect(await status(arquivoVisivel(await usuario(empresaId, ['atendimento.ver', 'atendimento.todas']), pdf.id))).toBe(404);
     expect(await status(arquivoVisivel(await usuario(outraEmpresa, ['orcamentos.ver']), pdf.id))).toBe(404);
+  });
+
+  test('usuário com filial restrita não abre o PDF de orçamento de número de outra filial', async () => {
+    const { empresaId, numeroId } = await cenario();
+    const matriz = await prisma.filial.create({ data: { empresaId, nome: 'Matriz', codigo: '1' } });
+    const loja = await prisma.filial.create({ data: { empresaId, nome: 'Loja', codigo: '2' } });
+    await prisma.numeroAutorizado.update({ where: { id: numeroId }, data: { filialId: loja.id } });
+    const pdf = await pdfDeOrcamento(empresaId);
+    await prisma.orcamento.updateMany({ where: { arquivoId: pdf.id }, data: { numeroAutorizadoId: numeroId } });
+    const daMatriz = { ...(await usuario(empresaId, ['orcamentos.ver'])), filiais: [matriz.id] };
+    const daLoja = { ...(await usuario(empresaId, ['orcamentos.ver'])), filiais: [loja.id] };
+    expect(await status(arquivoVisivel(daMatriz, pdf.id))).toBe(404);
+    expect(await status(arquivoVisivel(daLoja, pdf.id))).toBe('ok');
   });
 
   test('a limpeza de arquivos soltos não apaga o PDF de um orçamento', async () => {

@@ -29,6 +29,7 @@ export const TEXTOS_ORCAMENTO = {
   naoLiberado: 'Orçamentos pelo WhatsApp ainda não estão liberados. Vou chamar seu vendedor.',
   consultaIndisponivel: 'O sistema de consulta de produtos está indisponível no momento. Vou chamar seu vendedor.',
   erroGravar: 'Não consegui gravar o orçamento agora. Vou chamar seu vendedor.',
+  parceiroIndisponivel: 'Não consegui conferir seu cadastro no Sankhya agora. Vou chamar seu vendedor.',
   gravando: 'Seu orçamento já está sendo gravado. Aguarde um instante.',
   semPdf: 'O orçamento foi gravado, mas não consegui gerar o PDF agora. Seu vendedor pode reenviar.',
   simulacao: '(simulação: o orçamento não é gravado no Sankhya)',
@@ -41,7 +42,7 @@ export type SaidaOrcamento = string | { documentoArquivoId: number; legenda: str
 type ProdutoCarrinho = ProdutoConsulta & { estoque: number | null };
 type ItemSimulado = { codProd: number; descricao: string; unidade: string | null; quantidade: number };
 
-type Etapa = 'retomar' | 'buscar' | 'escolher' | 'quantidade' | 'mais' | 'cliente_nome' | 'cliente_telefone' | 'resumo' | 'meus_lista' | 'meus_acao';
+type Etapa = 'retomar' | 'retentar' | 'buscar' | 'escolher' | 'quantidade' | 'mais' | 'cliente_nome' | 'cliente_telefone' | 'resumo' | 'meus_lista' | 'meus_acao';
 
 /** Onde a conversa está dentro do passo (guardado em EstadoFluxo.orcamento) */
 export type SubestadoOrcamento = {
@@ -88,9 +89,15 @@ export function lerQuantidade(texto: string): number | null {
   return n > 0 ? n : null;
 }
 
+/** Simulação: só aceita o subestado que ela mesma cria (carrinho em sim, sem orçamento do banco) */
+const subestadoDeSimulacao = (s: SubestadoOrcamento | null) =>
+  s && s.sim && Array.isArray(s.sim.itens) && s.orcamentoId === undefined && ['buscar', 'escolher', 'quantidade', 'mais', 'cliente_nome', 'cliente_telefone', 'resumo'].includes(s.etapa) ? s : null;
+
 export async function conduzirOrcamento(e: EntradaOrcamento): Promise<ResultadoOrcamento> {
   if (e.passo.tipo === 'meus_orcamentos') return conduzirMeusOrcamentos(e);
-  const sub = lerSubestado(e.subestado);
+  const lido = lerSubestado(e.subestado);
+  // O subestado da simulação vem do navegador: nunca pode apontar para um orçamento gravado
+  const sub = e.simulacao ? subestadoDeSimulacao(lido) : lido;
   if (e.texto === undefined || !sub) return entrar(e as EntradaOrcamento & { passo: PassoOrcamento });
   return responder(e as EntradaOrcamento & { passo: PassoOrcamento }, sub, e.texto.trim());
 }
@@ -113,6 +120,22 @@ async function entrar(e: EntradaOrcamento & { passo: PassoOrcamento }): Promise<
     return vendedor('Orçamento pelo WhatsApp em modo de teste: este número não está marcado como testador.', TEXTOS_ORCAMENTO.naoLiberado);
   }
 
+  // Último orçamento que não chegou a ser gravado (erro ou gravação interrompida): oferece tentar de novo
+  const pendente = escolhido
+    ? null
+    : await prisma.orcamento.findFirst({
+        where: { empresaId: e.empresaId, numeroAutorizadoId: e.autorizado.id, status: { in: ['ERRO', 'ENVIANDO'] } },
+        orderBy: { id: 'desc' },
+        include: { _count: { select: { itens: true } } },
+      });
+  if (pendente) {
+    const n = pendente._count.itens;
+    return {
+      saidas: [`Seu último orçamento (${n} ${n === 1 ? 'item' : 'itens'}) não foi gravado no Sankhya.\n1. Tentar gravar de novo\n2. Começar outro`],
+      subestado: { etapa: 'retentar', orcamentoId: pendente.id },
+    };
+  }
+
   const aberto = await carrinhoAberto(e.empresaId, e.autorizado.id);
   if (aberto && aberto.itens.length && !escolhido) {
     const n = aberto.itens.length;
@@ -131,10 +154,19 @@ async function entrar(e: EntradaOrcamento & { passo: PassoOrcamento }): Promise<
 async function responder(e: EntradaOrcamento & { passo: PassoOrcamento }, sub: SubestadoOrcamento, texto: string): Promise<ResultadoOrcamento> {
   const numero = /^\d{1,2}$/.test(texto) ? Number(texto) : null;
   switch (sub.etapa) {
+    case 'retentar':
+      if (numero === 1) return confirmar(e, { etapa: 'resumo', orcamentoId: sub.orcamentoId });
+      if (numero === 2) {
+        await cancelarCarrinho(sub.orcamentoId!, e.empresaId);
+        // Sem o pendente, a entrada segue normal (carrinho em aberto ou um novo)
+        return entrar({ ...e, texto: undefined, variaveis: { ...e.variaveis, produtoEscolhido: '' } });
+      }
+      return { saidas: [`${TEXTO_INVALIDO}\n1. Tentar gravar de novo\n2. Começar outro`], subestado: sub };
+
     case 'retomar':
       if (numero === 1) return mostrarMais(e, { etapa: 'mais', orcamentoId: sub.orcamentoId }, []);
       if (numero === 2) {
-        await cancelarCarrinho(sub.orcamentoId!);
+        await cancelarCarrinho(sub.orcamentoId!, e.empresaId);
         const novo = await abrirCarrinho({ empresaId: e.empresaId, numeroAutorizadoId: e.autorizado.id, conversaId: e.conversaId, codParc: e.autorizado.codParc });
         return { saidas: [TEXTOS_ORCAMENTO.pedirProduto], subestado: { etapa: 'buscar', orcamentoId: novo.id } };
       }
@@ -158,7 +190,7 @@ async function responder(e: EntradaOrcamento & { passo: PassoOrcamento }, sub: S
       if (q === null) return { saidas: [TEXTOS_ORCAMENTO.quantidadeInvalida], subestado: sub };
       const item = { codProd: Number(p.codigo), descricao: p.nome, unidade: p.unidade, quantidade: q };
       try {
-        await adicionar(sub, e.simulacao, item);
+        await adicionar(sub, e.simulacao, item, e.empresaId);
       } catch (erro) {
         if (!(erro instanceof ErroOrcamento)) throw erro;
         return mostrarMais(e, { ...sub, etapa: 'mais', produto: undefined }, [erro.message]);
@@ -174,7 +206,7 @@ async function responder(e: EntradaOrcamento & { passo: PassoOrcamento }, sub: S
         return { saidas: [TEXTOS_ORCAMENTO.pedirCliente], subestado: { ...sub, etapa: 'cliente_nome' } };
       }
       if (numero === 3) return mostrarMais(e, sub, [`Itens do orçamento:\n${linhasItens(await itensDo(sub, e.simulacao)) || '(nenhum)'}`]);
-      if (numero === 4) return cancelar(sub, e.simulacao);
+      if (numero === 4) return cancelar(sub, e.simulacao, e.empresaId);
       return { saidas: [`${TEXTO_INVALIDO}\n\n${TEXTOS_ORCAMENTO.opcoesMais}`], subestado: sub };
 
     case 'cliente_nome': {
@@ -200,7 +232,7 @@ async function responder(e: EntradaOrcamento & { passo: PassoOrcamento }, sub: S
     case 'resumo':
       if (numero === 1) return confirmar(e, sub);
       if (numero === 2) return mostrarMais(e, { ...sub, etapa: 'mais' }, [`Itens do orçamento:\n${linhasItens(await itensDo(sub, e.simulacao))}`]);
-      if (numero === 3) return cancelar(sub, e.simulacao);
+      if (numero === 3) return cancelar(sub, e.simulacao, e.empresaId);
       return { saidas: [`${TEXTO_INVALIDO}\n\n${TEXTOS_ORCAMENTO.opcoesResumo}`], subestado: sub };
 
     default:
@@ -248,13 +280,13 @@ async function mostrarMais(e: EntradaOrcamento, sub: SubestadoOrcamento, antes: 
   return { saidas: [texto], subestado: { ...sub, etapa: 'mais' } };
 }
 
-async function cancelar(sub: SubestadoOrcamento, simulacao?: boolean): Promise<ResultadoOrcamento> {
-  if (!simulacao && sub.orcamentoId) await cancelarCarrinho(sub.orcamentoId);
+async function cancelar(sub: SubestadoOrcamento, simulacao: boolean | undefined, empresaId: number): Promise<ResultadoOrcamento> {
+  if (!simulacao && sub.orcamentoId) await cancelarCarrinho(sub.orcamentoId, empresaId);
   return { saidas: [TEXTOS_ORCAMENTO.cancelado], fim: 'menu' };
 }
 
-async function adicionar(sub: SubestadoOrcamento, simulacao: boolean | undefined, item: ItemSimulado) {
-  if (!simulacao) return adicionarItem(sub.orcamentoId!, item);
+async function adicionar(sub: SubestadoOrcamento, simulacao: boolean | undefined, item: ItemSimulado, empresaId: number) {
+  if (!simulacao) return adicionarItem(sub.orcamentoId!, item, empresaId);
   if (!Number.isFinite(item.quantidade) || item.quantidade <= 0) throw new ErroOrcamento('Quantidade inválida.');
   const itens = sub.sim!.itens;
   const existente = itens.find((i) => i.codProd === item.codProd);
@@ -303,7 +335,11 @@ async function confirmar(e: EntradaOrcamento & { passo: PassoOrcamento }, sub: S
     o = await confirmarOrcamento(id, e.agora);
   } catch (erro) {
     const gravado = await prisma.orcamento.findUnique({ where: { id }, select: { erro: true } });
-    return { saidas: [TEXTOS_ORCAMENTO.erroGravar], fim: { transferir: `Orçamento #${id} com erro: ${gravado?.erro ?? (erro as Error).message}` } };
+    const motivo = gravado?.erro ?? (erro as Error).message;
+    return {
+      saidas: [TEXTOS_ORCAMENTO.erroGravar],
+      fim: { transferir: `Orçamento #${id} com erro: ${motivo}. Pode ter sido gravado: procure "FutureChat #${id}" no Sankhya antes de refazer.` },
+    };
   }
   // Outra mensagem já está gravando este orçamento
   if (o.status !== 'ENVIADO' || !o.nunota) return { saidas: [TEXTOS_ORCAMENTO.gravando], subestado: sub };

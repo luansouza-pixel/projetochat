@@ -6,6 +6,7 @@ import { prisma } from '../prisma';
 import { salvarArquivo } from './armazenamento';
 import { detectarTipo } from './tipo';
 import { converterParaVoz } from './voz';
+import { whereOrcamentosVisiveis } from '../orcamento/api';
 
 // Quem pode subir e abrir arquivos do chat.
 
@@ -56,8 +57,11 @@ export async function arquivoVisivel(ctx: Contexto, id: number): Promise<Arquivo
   const { mensagens, mensagensInternas, orcamentos, ...dados } = arquivo;
   const eu = ctx.usuario.id;
 
-  // PDF de orçamento: quem vê orçamentos da empresa abre (quem vê a conversa onde ele foi enviado também, abaixo)
-  if (orcamentos.length && pode(ctx, 'orcamentos.ver')) return dados;
+  // PDF de orçamento: quem vê aquele orçamento (empresa e filiais do usuário) abre; quem vê a conversa onde ele foi enviado também, abaixo
+  if (orcamentos.length && pode(ctx, 'orcamentos.ver')) {
+    const visivel = await prisma.orcamento.findFirst({ where: { AND: [{ arquivoId: id }, whereOrcamentosVisiveis(ctx)] }, select: { id: true } });
+    if (visivel) return dados;
+  }
 
   if (mensagens.length) {
     // Arquivo de conversa com cliente: só para quem pode ver atendimentos (não basta o chat interno)

@@ -406,8 +406,21 @@ describe('incluirNotaOrcamento', () => {
     sankhyaFalso((c) =>
       ehLogin(c) ? LOGIN_OK : { json: entidades(['NUNOTA', 'OBSERVACAO'], [[7001, 'FutureChat #80 - Orçamento'], [7002, 'FutureChat #8 - Orçamento']]) },
     );
-    expect(await procurarNotaPorMarca(1, configOauth(), cred, 'FutureChat #8')).toBe(7002);
+    expect(await procurarNotaPorMarca(1, configOauth(), cred, 'FutureChat #8', { codParc: 77, top: 999 })).toBe(7002);
     const busca = chamadas.find((c) => entidadeDe(c) === 'CabecalhoNota')!;
     expect(parametros(busca)[0]).toBe('%FutureChat #8%');
+  });
+});
+
+describe('login no servidor direto', () => {
+  it('erro do login não mostra a senha nem o usuário que o Sankhya devolver', async () => {
+    const c = configPadrao();
+    c.sankhya.modo = 'direto';
+    c.sankhya.url = 'http://10.0.0.5:8180';
+    sankhyaFalso(() => ({ json: { status: '0', statusMessage: 'Senha senha-secreta-123 inválida para usuario-sankhya' } }));
+    const erro = (await consultarSankhya(1, c, { usuario: 'usuario-sankhya', senha: 'senha-secreta-123' }, 'cabo').catch((e: Error) => e)) as Error;
+    expect(erro).toBeInstanceOf(ErroErp);
+    expect(erro.message).not.toContain('senha-secreta-123');
+    expect(erro.message).not.toContain('usuario-sankhya');
   });
 });

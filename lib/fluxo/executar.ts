@@ -6,8 +6,8 @@ import { prisma } from '../prisma';
 import { enfileirar } from '../whatsapp/fila';
 import { consultarErp } from '../erp/consultar';
 import { montarResultadoConsulta } from './consulta';
-import { conduzirOrcamento, type SaidaOrcamento } from '../orcamento/conversa';
-import { avancar, continuarAposConsulta, continuarAposOrcamento, type ContextoFluxo, type ResultadoConsultaFluxo, type ResultadoFluxo } from './motor';
+import { conduzirOrcamento, TEXTOS_ORCAMENTO, type SaidaOrcamento } from '../orcamento/conversa';
+import { avancar, continuarAposConsulta, continuarAposOrcamento, TEXTO_CONSULTA_INDISPONIVEL, type ContextoFluxo, type ResultadoConsultaFluxo, type ResultadoFluxo } from './motor';
 import type { Definicao, DestinoTransferencia, EstadoFluxo, PassoMeusOrcamentos, PassoOrcamento } from './tipos';
 
 // Fluxo do bot nas conversas do WhatsApp (spec §6.3). Roda só enquanto a conversa está no BOT,
@@ -65,14 +65,23 @@ export async function executarFluxo(p: {
     : null;
 
   const ctx: ContextoFluxo = { fluxoId: fluxo.id, versao: fluxo.versao, agora: p.agora, nome: p.autorizado.nome, vendedor: vendedor?.nome ?? null };
-  const inicial = avancar(fluxo.definicao, lerEstado(conversa.fluxoEstado), { texto: p.texto }, ctx);
+  const anterior = lerEstado(conversa.fluxoEstado);
+  const inicial = avancar(fluxo.definicao, anterior, { texto: p.texto }, ctx);
 
   // Antes de qualquer dado do ERP: parceiro inativo/bloqueado no Sankhya é tratado como não autorizado
   let parceiro: Awaited<ReturnType<typeof situacaoParceiro>> = 'sem_verificacao';
-  if ((inicial.acao?.tipo === 'consultar' || inicial.acao?.tipo === 'orcamento') && p.autorizado.codParc) {
+  // Escolha na lista/detalhe da consulta também mostra dado do ERP (guardado no estado)
+  const escolhaDaConsulta = Boolean(anterior?.consulta) && !inicial.acao;
+  if ((inicial.acao?.tipo === 'consultar' || inicial.acao?.tipo === 'orcamento' || escolhaDaConsulta) && p.autorizado.codParc) {
     parceiro = await situacaoParceiro(p.canal.empresaId, p.autorizado.codParc);
     if (parceiro === 'inativo') {
       await bloquearParceiroInativo(p.conversaId, { ...inicial.estado, passo: null }, p.departamentoPadraoId);
+      return true;
+    }
+    // Sem saber se o parceiro está ativo, nada do ERP sai: avisa e passa para a equipe
+    if (parceiro === 'desconhecido' && inicial.acao?.tipo !== 'consultar') {
+      const texto = inicial.acao?.tipo === 'orcamento' ? TEXTOS_ORCAMENTO.parceiroIndisponivel : TEXTO_CONSULTA_INDISPONIVEL;
+      await semParceiroConferido(p.conversaId, { ...inicial.estado, passo: null }, texto, p.departamentoPadraoId);
       return true;
     }
   }
@@ -130,6 +139,17 @@ export async function executarFluxo(p: {
     if (count) await registrarEventoSistema(p.conversaId, 'Conversa encerrada pelo fluxo.');
   }
   return true;
+}
+
+/** O Sankhya não respondeu sobre o parceiro: aviso, sem dado do ERP, e a conversa vai para a equipe */
+async function semParceiroConferido(conversaId: number, estado: EstadoFluxo, texto: string, departamentoPadraoId: number | null) {
+  await prisma.conversa.update({ where: { id: conversaId }, data: { fluxoEstado: estado as unknown as Prisma.InputJsonObject } });
+  await enfileirar({ conversaId, origem: 'BOT', conteudo: { tipo: 'texto', texto } });
+  const { count } = await prisma.conversa.updateMany({
+    where: { id: conversaId, status: 'BOT' },
+    data: { status: 'FILA', departamentoId: departamentoPadraoId, operadorId: null },
+  });
+  if (count) await registrarEventoSistema(conversaId, 'Não foi possível conferir o parceiro no Sankhya: nenhum dado do ERP foi enviado.');
 }
 
 /** Parceiro inativo/bloqueado no Sankhya: só a recusa fixa (sem nada do ERP) e a conversa vai para a equipe */

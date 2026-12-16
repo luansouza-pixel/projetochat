@@ -72,13 +72,32 @@ export async function lerTotaisNota(
 
 const escaparRegex = (t: string) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
-/** Nota já gravada com a marca (de ontem para cá); a marca exata, sem casar "#8" com "#80" */
-export async function procurarNotaPorMarca(empresaId: number, config: ConfigErp, cred: CredenciaisErp, marca: string): Promise<number | null> {
+/**
+ * Nota já gravada com a marca (de ontem para cá), do mesmo parceiro e TOP; a marca exata, sem casar "#8" com "#80".
+ * Parceiro e TOP evitam achar a nota de outra instalação do painel ligada ao mesmo Sankhya.
+ */
+export async function procurarNotaPorMarca(
+  empresaId: number,
+  config: ConfigErp,
+  cred: CredenciaisErp,
+  marca: string,
+  filtro: { codParc: number; top: number },
+): Promise<number | null> {
   const ontem = new Date(Date.now() - 24 * 3600 * 1000);
-  const notas = await carregarRegistros(empresaId, config, cred, 'CabecalhoNota', ['NUNOTA', 'OBSERVACAO'], 'this.OBSERVACAO LIKE ? AND this.DTNEG >= ?', [
-    { valor: `%${marca}%`, tipo: 'S' },
-    { valor: dataSankhya(ontem), tipo: 'D' },
-  ]);
+  const notas = await carregarRegistros(
+    empresaId,
+    config,
+    cred,
+    'CabecalhoNota',
+    ['NUNOTA', 'OBSERVACAO'],
+    'this.OBSERVACAO LIKE ? AND this.DTNEG >= ? AND this.CODPARC = ? AND this.CODTIPOPER = ?',
+    [
+      { valor: `%${marca}%`, tipo: 'S' },
+      { valor: dataSankhya(ontem), tipo: 'D' },
+      { valor: filtro.codParc, tipo: 'I' },
+      { valor: filtro.top, tipo: 'I' },
+    ],
+  );
   const exata = new RegExp(`${escaparRegex(marca)}(?!\\d)`);
   const achada = notas.find((n) => n.OBSERVACAO && exata.test(n.OBSERVACAO));
   return achada ? lerNumero(achada.NUNOTA) : null;

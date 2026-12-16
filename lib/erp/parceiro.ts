@@ -23,11 +23,20 @@ export function limparCacheParceiros(empresaId?: number) {
   else for (const chave of cache.keys()) if (chave.startsWith(`${empresaId}:`)) cache.delete(chave);
 }
 
-/** Pergunta ao Sankhya (Parceiro: ATIVO e BLOQUEAR). Só ativo/inativo ficam guardados por 10 minutos. */
-export async function situacaoParceiroSankhya(empresaId: number, config: ConfigErp, cred: CredenciaisErp, codParc: number): Promise<'ativo' | 'inativo' | 'desconhecido'> {
+/**
+ * Pergunta ao Sankhya (Parceiro: ATIVO e BLOQUEAR). Só ativo/inativo ficam guardados por 10 minutos.
+ * semCache: pergunta mesmo com resposta guardada (o Confirmar do orçamento usa).
+ */
+export async function situacaoParceiroSankhya(
+  empresaId: number,
+  config: ConfigErp,
+  cred: CredenciaisErp,
+  codParc: number,
+  opcoes: { semCache?: boolean } = {},
+): Promise<'ativo' | 'inativo' | 'desconhecido'> {
   const chave = `${empresaId}:${codParc}`;
   const guardado = cache.get(chave);
-  if (guardado && guardado.ate > Date.now()) return guardado.situacao;
+  if (!opcoes.semCache && guardado && guardado.ate > Date.now()) return guardado.situacao;
   try {
     const [parceiro] = await carregarRegistros(empresaId, config, cred, 'Parceiro', ['CODPARC', 'ATIVO', 'BLOQUEAR'], 'this.CODPARC = ?', [{ valor: codParc, tipo: 'I' }]);
     const situacao = parceiro && parceiro.ATIVO === 'S' && parceiro.BLOQUEAR !== 'S' ? 'ativo' : 'inativo';

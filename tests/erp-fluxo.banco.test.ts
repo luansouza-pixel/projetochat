@@ -143,6 +143,7 @@ test('a mesma busca dentro do tempo de cache não chama o ERP de novo', async ()
 
 /** Sankhya falso: login OAuth, Parceiro com a situação pedida e a consulta SQL de produtos */
 function sankhyaFalso(parceiro: { ativo: 'S' | 'N'; bloquear: 'S' | 'N' } | 'erro') {
+  const estado = { parceiro };
   const chamadas: string[] = [];
   vi.stubGlobal('fetch', async (url: URL | string, init: RequestInit = {}) => {
     const endereco = String(url);
@@ -151,15 +152,17 @@ function sankhyaFalso(parceiro: { ativo: 'S' | 'N'; bloquear: 'S' | 'N' } | 'err
     if (endereco.endsWith('/authenticate')) return json({ access_token: 'AT1', expires_in: 300 });
     const corpo = JSON.parse(String(init.body ?? '{}'));
     if (corpo.serviceName === 'CRUDServiceProvider.loadRecords' && corpo.requestBody?.dataSet?.rootEntity === 'Parceiro') {
-      if (parceiro === 'erro') return json({ status: '0', statusMessage: 'Erro interno do Sankhya' });
+      const p = estado.parceiro;
+      if (p === 'erro') return json({ status: '0', statusMessage: 'Erro interno do Sankhya' });
       return json({
         status: '1',
-        responseBody: { entities: { total: '1', metadata: { fields: { field: [{ name: 'CODPARC' }, { name: 'ATIVO' }, { name: 'BLOQUEAR' }] } }, entity: { f0: { $: '77' }, f1: { $: parceiro.ativo }, f2: { $: parceiro.bloquear } } } },
+        responseBody: { entities: { total: '1', metadata: { fields: { field: [{ name: 'CODPARC' }, { name: 'ATIVO' }, { name: 'BLOQUEAR' }] } }, entity: { f0: { $: '77' }, f1: { $: p.ativo }, f2: { $: p.bloquear } } } },
       });
     }
-    return json({ status: '1', responseBody: { fieldsMetadata: [{ name: 'CODIGO' }, { name: 'NOME' }, { name: 'UNIDADE' }, { name: 'ESTOQUE' }, { name: 'PRECO_PSCF30' }], rows: [[1001, 'CABO 2,5MM', 'RL', 35, 132.93]] } });
+    const linhas = String(corpo.requestBody?.sql).includes("'%CABO%'") ? [[1001, 'CABO 2,5MM', 'RL', 35, 132.93], [1002, 'CABO 4MM', 'RL', 10, 150]] : [[1001, 'CABO 2,5MM', 'RL', 35, 132.93]];
+    return json({ status: '1', responseBody: { fieldsMetadata: [{ name: 'CODIGO' }, { name: 'NOME' }, { name: 'UNIDADE' }, { name: 'ESTOQUE' }, { name: 'PRECO_PSCF30' }], rows: linhas } });
   });
-  return chamadas;
+  return Object.assign(chamadas, { estado });
 }
 
 async function cenarioSankhya(codParc: number | null) {
@@ -227,4 +230,17 @@ test('Sankhya não responde sobre o parceiro: avisa que a consulta está indispo
   expect((await saidasBot()).slice(-2)).toEqual([TEXTO_CONSULTA_INDISPONIVEL, TEXTO_CHAMANDO_ATENDENTE]);
   expect(chamadas.some((u) => u.includes('DbExplorerSP'))).toBe(false);
   expect(await conversa()).toMatchObject({ status: 'FILA', departamentoId });
+});
+
+test('parceiro inativado depois da lista: escolher um produto da lista não mostra mais dado do ERP', async () => {
+  const sankhya = sankhyaFalso({ ativo: 'S', bloquear: 'N' });
+  const { receber } = await cenarioSankhya(77);
+  await receber('oi');
+  await receber('cabo');
+  expect((await saidasBot()).at(-1)).toContain('1. 1001 - CABO 2,5MM');
+  sankhya.estado.parceiro = { ativo: 'N', bloquear: 'N' };
+  limparCacheParceiros();
+  await receber('2');
+  expect((await saidasBot()).at(-1)).toBe(TEXTOS_ACESSO.negado);
+  expect((await saidasBot()).join(' ')).not.toContain('CABO 4MM*');
 });

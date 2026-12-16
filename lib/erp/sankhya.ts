@@ -102,7 +102,7 @@ async function entrar(config: ConfigErp, cred: CredenciaisErp): Promise<Sessao> 
     body: JSON.stringify({ serviceName: 'MobileLoginSP.login', requestBody: { NOMUSU: { $: cred.usuario }, INTERNO: { $: cred.senha }, KEEPCONNECTED: { $: 'S' } } }),
   });
   const id = (r.corpo as { responseBody?: { jsessionid?: { $?: string } } } | null)?.responseBody?.jsessionid?.$;
-  if (!id) throw new ErroErp(`O Sankhya recusou o login: ${mensagemSankhya(r.corpo) || trecho(r.texto) || `HTTP ${r.status}`}`);
+  if (!id) throw new ErroErp(`O Sankhya recusou o login: ${semSegredos(mensagemSankhya(r.corpo) || trecho(r.texto), cred) || `HTTP ${r.status}`}`);
   return { tipo: 'jsession', valor: id, expira: Date.now() + SESSAO_MS };
 }
 

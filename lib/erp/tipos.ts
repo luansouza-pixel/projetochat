@@ -115,6 +115,14 @@ export class ErroErp extends Error {
   }
 }
 
+/** O ERP não respondeu ou a conexão caiu: não dá para saber se uma gravação aconteceu */
+export class ErroConexaoErp extends ErroErp {
+  constructor(mensagem: string) {
+    super(mensagem);
+    this.name = 'ErroConexaoErp';
+  }
+}
+
 /** O Sankhya recusou por falta de permissão (ex.: DbExplorerSP bloqueado para o app) */
 export class ErroSemPermissao extends ErroErp {
   constructor(mensagem: string) {
