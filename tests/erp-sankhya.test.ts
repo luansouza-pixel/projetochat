@@ -105,3 +105,127 @@ describe('login OAuth do Sankhya (formato da collection)', () => {
     expect(chamadas.at(-1)?.cabecalhos.get('authorization')).toBe('Bearer AT2');
   });
 });
+
+// ---- Task 2: chamadas de serviço e leitura sem SQL ----
+
+/** Resposta do loadRecords no formato do Sankhya (entity vira objeto único quando há 1 registro) */
+function entidades(campos: string[], linhas: unknown[][]) {
+  const entity = linhas.map((l) => Object.fromEntries(l.map((v, i) => [`f${i}`, v === null ? {} : { $: String(v) }])));
+  return {
+    status: '1',
+    responseBody: { entities: { total: String(linhas.length), metadata: { fields: { field: campos.map((name) => ({ name })) } }, ...(linhas.length ? { entity: linhas.length === 1 ? entity[0] : entity } : {}) } },
+  };
+}
+
+type CorpoServico = { serviceName?: string; requestBody?: { sql?: string; dataSet?: { rootEntity?: string; criteria?: { expression?: { $?: string }; parameter?: { $: string; type: string }[] | { $: string; type: string } } } } };
+const corpoDe = (c: Chamada): CorpoServico => (ehLogin(c) ? {} : (JSON.parse(c.corpo || '{}') as CorpoServico));
+const servicoDe = (c: Chamada) => new URL(c.url).searchParams.get('serviceName');
+const entidadeDe = (c: Chamada) => corpoDe(c).requestBody?.dataSet?.rootEntity;
+const parametros = (c: Chamada) => {
+  const p = corpoDe(c).requestBody?.dataSet?.criteria?.parameter;
+  return (Array.isArray(p) ? p : p ? [p] : []).map((x) => x.$);
+};
+
+describe('chamarServico', () => {
+  it('status 0 com mensagem em base64 vira ErroErp com o texto decodificado', async () => {
+    const { chamarServico } = await import('../lib/erp/sankhya');
+    const msg = Buffer.from('Produto inexistente na base de dados').toString('base64');
+    sankhyaFalso((c) => (ehLogin(c) ? { json: { access_token: 'AT1', expires_in: 300 } } : { json: { status: '0', statusMessage: msg } }));
+
+    const erro = (await chamarServico(1, configOauth(), cred, 'CRUDServiceProvider.loadRecords', {}).catch((e: Error) => e)) as Error;
+
+    expect(erro).toBeInstanceOf(ErroErp);
+    expect(erro.name).toBe('ErroErp');
+    expect(erro.message).toContain('Produto inexistente na base de dados');
+    expect(chamadas[1].url).toContain('serviceName=CRUDServiceProvider.loadRecords');
+    expect(chamadas[1].cabecalhos.get('x-token')).toBe('xtoken-secreto');
+  });
+
+  it('recusa por permissão vira ErroSemPermissao (com ou sem acento)', async () => {
+    const { chamarServico } = await import('../lib/erp/sankhya');
+    const { ErroSemPermissao } = await import('../lib/erp/tipos');
+    for (const texto of ['Usuário não autorizado a executar o serviço', 'Acesso negado ao DbExplorer', 'Sem PERMISSAO para DbExplorerSP']) {
+      esquecerSessoesSankhya(1);
+      sankhyaFalso((c) => (ehLogin(c) ? { json: { access_token: 'AT1', expires_in: 300 } } : { json: { status: '0', statusMessage: texto } }));
+      const erro = (await chamarServico(1, configOauth(), cred, 'DbExplorerSP.executeQuery', { sql: 'SELECT 1 FROM DUAL' }).catch((e: Error) => e)) as Error;
+      expect(erro, texto).toBeInstanceOf(ErroSemPermissao);
+      expect(erro).toBeInstanceOf(ErroErp);
+    }
+  });
+});
+
+describe('leitura automática: SQL recusado por permissão → serviços padrão', () => {
+  function configServicos(): ConfigErp {
+    const c = configOauth();
+    c.tabelas = [{ codigo: 'PSD', nome: 'PSD', codTab: 1 }, { codigo: 'PSCF30', nome: 'PSCF 30%' }];
+    c.sankhya.filiais = ['1', '2'];
+    return c;
+  }
+  const NOMES = { '1': 'Matriz', '2': 'Loja Centro' };
+
+  function responderServicos(c: Chamada) {
+    if (ehLogin(c)) return { json: { access_token: 'AT1', expires_in: 300 } };
+    if (servicoDe(c) === 'DbExplorerSP.executeQuery') return { json: { status: '0', statusMessage: 'Usuário não autorizado a executar DbExplorerSP' } };
+    switch (entidadeDe(c)) {
+      case 'Produto':
+        return { json: entidades(['CODPROD', 'DESCRPROD', 'CODVOL'], [[10234, 'CABO FLEXIVEL 2,5MM', 'RL']]) };
+      case 'Estoque':
+        return { json: entidades(['CODPROD', 'CODEMP', 'ESTOQUE', 'RESERVADO'], [[10234, 1, 50, 8], [10234, 1, 5, 0], [10234, 2, 10, 0]]) };
+      case 'TabelaPreco':
+        return { json: entidades(['NUTAB', 'CODTAB', 'DTVIGOR'], [[7, 1, '01/01/2026'], [9, 1, '01/06/2026']]) };
+      case 'Excecao':
+        return { json: entidades(['CODPROD', 'NUTAB', 'VLRVENDA'], [[10234, 9, '189.9']]) };
+    }
+    return { json: { status: '0', statusMessage: 'inesperado' } };
+  }
+
+  it('consulta por loadRecords com a busca como parâmetro e monta estoque por filial e preço vigente', async () => {
+    sankhyaFalso(responderServicos);
+
+    const r = await consultarSankhya(1, configServicos(), cred, "cabo%' ; --", NOMES);
+
+    expect(r.produtos).toEqual([
+      {
+        codigo: '10234',
+        nome: 'CABO FLEXIVEL 2,5MM',
+        unidade: 'RL',
+        estoque: 57,
+        precos: { PSD: 189.9, PSCF30: null },
+        estoquePorFilial: [
+          { codigo: '1', nome: 'Matriz', quantidade: 47 },
+          { codigo: '2', nome: 'Loja Centro', quantidade: 10 },
+        ],
+      },
+    ]);
+    const sql = chamadas.find((c) => servicoDe(c) === 'DbExplorerSP.executeQuery')!;
+    expect(corpoDe(sql).requestBody?.sql).not.toMatch(/[%';]\s*;|CABO%'/);
+    const produto = chamadas.find((c) => entidadeDe(c) === 'Produto')!;
+    expect(servicoDe(produto)).toBe('CRUDServiceProvider.loadRecords');
+    const expressao = corpoDe(produto).requestBody?.dataSet?.criteria?.expression?.$ ?? '';
+    expect(expressao).not.toContain('CABO');
+    expect(expressao).toContain('?');
+    expect(parametros(produto).join(' ')).toContain('CABO');
+    for (const c of chamadas) {
+      for (const p of parametros(c)) expect(p).not.toMatch(/['";]/);
+    }
+    // estoque e preços só da lista de produtos achados, também por parâmetro
+    expect(parametros(chamadas.find((c) => entidadeDe(c) === 'Estoque')!)).toContain('10234');
+    expect(parametros(chamadas.find((c) => entidadeDe(c) === 'Excecao')!)).toEqual(expect.arrayContaining(['9', '10234']));
+  });
+
+  it('guarda por 1 h que a empresa usa serviços: a 2ª consulta nem tenta o SQL', async () => {
+    sankhyaFalso(responderServicos);
+    await consultarSankhya(1, configServicos(), cred, 'cabo', NOMES);
+    const antes = chamadas.filter((c) => servicoDe(c) === 'DbExplorerSP.executeQuery').length;
+    await consultarSankhya(1, configServicos(), cred, 'fio', NOMES);
+    expect(chamadas.filter((c) => servicoDe(c) === 'DbExplorerSP.executeQuery').length).toBe(antes);
+  });
+
+  it('leitura "sql": recusa por permissão não troca de caminho, vira erro', async () => {
+    sankhyaFalso(responderServicos);
+    const c = configServicos();
+    c.sankhya.leitura = 'sql';
+    await expect(consultarSankhya(1, c, cred, 'cabo', NOMES)).rejects.toThrow('não autorizado');
+    expect(chamadas.some((x) => entidadeDe(x) === 'Produto')).toBe(false);
+  });
+});

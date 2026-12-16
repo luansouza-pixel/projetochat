@@ -85,7 +85,7 @@ describe('mapearRest', () => {
   it('converte os itens pelo mapeamento', () => {
     const resposta = { data: [{ cod: 101, descricao: 'Cabo 2,5mm', un: 'RL', saldo: { disponivel: '35' }, tabelas: { psd: '189,90', pscf30: 132.93 } }, { descricao: 'sem código' }] };
     expect(mapearRest(resposta, config)).toEqual([
-      { codigo: '101', nome: 'Cabo 2,5mm', unidade: 'RL', estoque: 35, precos: { PSD: 189.9, PSCF30: 132.93, PSCF50: null } },
+      { codigo: '101', nome: 'Cabo 2,5mm', unidade: 'RL', estoque: 35, precos: { PSD: 189.9, PSCF30: 132.93, PSCF50: null }, estoquePorFilial: [] },
     ]);
   });
   it('explica quando a lista não está no caminho informado', () => {
@@ -96,7 +96,23 @@ describe('mapearRest', () => {
 describe('mapearSankhya', () => {
   it('usa os nomes das colunas (qualquer caixa) e PRECO_<tabela>', () => {
     const produtos = mapearSankhya(['codigo', 'NOME', 'UNIDADE', 'ESTOQUE', 'PRECO_PSD', 'PRECO_PSCF30'], [[5, 'Disjuntor 20A', 'UN', 12, 25.5, null]], configPadrao());
-    expect(produtos).toEqual([{ codigo: '5', nome: 'Disjuntor 20A', unidade: 'UN', estoque: 12, precos: { PSD: 25.5, PSCF30: null, PSCF50: null } }]);
+    expect(produtos).toEqual([{ codigo: '5', nome: 'Disjuntor 20A', unidade: 'UN', estoque: 12, precos: { PSD: 25.5, PSCF30: null, PSCF50: null }, estoquePorFilial: [] }]);
+  });
+  it('ESTOQUE_<CODEMP> vira estoque por filial, com o nome da filial do painel', () => {
+    const produtos = mapearSankhya(['CODIGO', 'NOME', 'UNIDADE', 'ESTOQUE_1', 'ESTOQUE_2', 'ESTOQUE_7'], [[10234, 'Cabo', 'RL', 42, 10, '3']], configPadrao(), { '1': 'Matriz', '2': 'Loja Centro' });
+    expect(produtos[0].estoquePorFilial).toEqual([
+      { codigo: '1', nome: 'Matriz', quantidade: 42 },
+      { codigo: '2', nome: 'Loja Centro', quantidade: 10 },
+      { codigo: '7', nome: 'Empresa 7', quantidade: 3 },
+    ]);
+    expect(produtos[0].estoque).toBe(55);
+  });
+  it('filiais exibidas na configuração filtram as colunas de estoque', () => {
+    const config = configPadrao();
+    config.sankhya.filiais = ['2'];
+    const produtos = mapearSankhya(['CODIGO', 'ESTOQUE', 'ESTOQUE_1', 'ESTOQUE_2'], [[1, 99, 42, 10]], config, { '2': 'Loja Centro' });
+    expect(produtos[0].estoquePorFilial).toEqual([{ codigo: '2', nome: 'Loja Centro', quantidade: 10 }]);
+    expect(produtos[0].estoque).toBe(99);
   });
   it('sem a coluna CODIGO explica o que falta', () => {
     expect(() => mapearSankhya(['CODPROD'], [], configPadrao())).toThrow('CODIGO');
@@ -124,13 +140,21 @@ describe('montarRequisicaoRest', () => {
 describe('textoProdutos', () => {
   const tabela = { codigo: 'PSCF30', nome: 'PSCF 30%' };
   it('mostra o preço só da tabela escolhida e a quantidade disponível', () => {
-    const texto = textoProdutos([{ codigo: '101', nome: 'Cabo 2,5mm', unidade: 'RL', estoque: 35, precos: { PSD: 189.9, PSCF30: 132.93 } }], tabela, 'cabo');
-    expect(texto).toBe('Encontrei este produto:\n\n*101 - Cabo 2,5mm*\nPreço (PSCF 30%): R$ 132,93 / RL\nDisponível: 35 RL');
+    const texto = textoProdutos([{ codigo: '101', nome: 'Cabo 2,5mm', unidade: 'RL', estoque: 35, precos: { PSD: 189.9, PSCF30: 132.93 }, estoquePorFilial: [] }], tabela, 'cabo');
+    expect(texto).toBe('Encontrei este produto:\n\n*101 - Cabo 2,5mm*\nPreço de referência (PSCF 30%): R$ 132,93 / RL\nDisponível: 35 RL');
     expect(texto).not.toContain('189');
   });
+  it('com estoque por filial: uma linha por filial e o total', () => {
+    const texto = textoProdutos(
+      [{ codigo: '10234', nome: 'Cabo 2,5mm', unidade: 'RL', estoque: 52, precos: { PSCF30: 132.93 }, estoquePorFilial: [{ codigo: '1', nome: 'Matriz', quantidade: 42 }, { codigo: '2', nome: 'Loja Centro', quantidade: 0 }] }],
+      tabela,
+      'cabo',
+    );
+    expect(texto).toBe('Encontrei este produto:\n\n*10234 - Cabo 2,5mm*\nPreço de referência (PSCF 30%): R$ 132,93 / RL\nMatriz: 42 RL\nLoja Centro: sem estoque\nTotal disponível: 52 RL');
+  });
   it('sem estoque, sem preço e nada encontrado', () => {
-    const texto = textoProdutos([{ codigo: '7', nome: 'Fita', unidade: null, estoque: 0, precos: {} }], tabela, 'fita');
-    expect(texto).toContain('Preço (PSCF 30%): sem preço nesta tabela');
+    const texto = textoProdutos([{ codigo: '7', nome: 'Fita', unidade: null, estoque: 0, precos: {}, estoquePorFilial: [] }], tabela, 'fita');
+    expect(texto).toContain('Preço de referência (PSCF 30%): sem preço nesta tabela');
     expect(texto).toContain('Disponível: sem estoque');
     expect(textoProdutos([], tabela, 'xyz')).toContain('Não encontrei produto para "xyz"');
   });

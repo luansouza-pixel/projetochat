@@ -4,7 +4,8 @@
 export type TipoErp = 'SANKHYA' | 'REST';
 
 /** Tabela de preço do ERP (ex.: PSD, PSCF 30%, PSCF 50%). O código é usado no fluxo e no mapeamento. */
-export type TabelaPreco = { codigo: string; nome: string };
+/** codTab: código da tabela no Sankhya (CODTAB), usado na leitura sem SQL */
+export type TabelaPreco = { codigo: string; nome: string; codTab?: number };
 
 export type AutenticacaoRest = 'nenhuma' | 'bearer' | 'basic' | 'cabecalho';
 
@@ -34,7 +35,13 @@ export type ConfigSankhya = {
   url: string;
   /** Consulta SQL; {busca} é trocado pelo texto procurado (limpo e em maiúsculas). Colunas: CODIGO, NOME, UNIDADE, ESTOQUE, PRECO_<código da tabela> */
   sql: string;
+  /** auto = SQL quando o Sankhya libera o DbExplorerSP, senão os serviços padrão de leitura */
+  leitura: LeituraSankhya;
+  /** CODEMPs cujo estoque aparece por filial (= Filial.codigo); vazio = todas */
+  filiais: string[];
 };
+
+export type LeituraSankhya = 'auto' | 'sql' | 'servicos';
 
 export type ConfigErp = {
   tabelas: TabelaPreco[];
@@ -59,7 +66,11 @@ export type ProdutoErp = {
   estoque: number | null;
   /** Preço por código de tabela; null = o ERP não devolveu preço nessa tabela */
   precos: Record<string, number | null>;
+  /** Quantidade disponível em cada filial (CODEMP); vazio quando o ERP não detalha */
+  estoquePorFilial: EstoqueFilial[];
 };
+
+export type EstoqueFilial = { codigo: string; nome: string; quantidade: number };
 
 export type ResultadoConsulta = {
   produtos: ProdutoErp[];
@@ -76,6 +87,14 @@ export class ErroErp extends Error {
   }
 }
 
+/** O Sankhya recusou por falta de permissão (ex.: DbExplorerSP bloqueado para o app) */
+export class ErroSemPermissao extends ErroErp {
+  constructor(mensagem: string) {
+    super(mensagem);
+    this.name = 'ErroSemPermissao';
+  }
+}
+
 export const TABELAS_PADRAO: TabelaPreco[] = [
   { codigo: 'PSD', nome: 'PSD' },
   { codigo: 'PSCF30', nome: 'PSCF 30%' },
@@ -88,6 +107,8 @@ export const SQL_SANKHYA_PADRAO = `-- Ajuste os códigos das tabelas de preço (
 SELECT PRO.CODPROD AS CODIGO,
        PRO.DESCRPROD AS NOME,
        PRO.CODVOL AS UNIDADE,
+       -- Estoque por filial: uma coluna ESTOQUE_<CODEMP> por empresa (o nome vem da filial com esse código), ex.:
+       -- (SELECT NVL(SUM(EST.ESTOQUE - EST.RESERVADO), 0) FROM TGFEST EST WHERE EST.CODPROD = PRO.CODPROD AND EST.CODEMP = 1) AS ESTOQUE_1,
        (SELECT NVL(SUM(EST.ESTOQUE - EST.RESERVADO), 0) FROM TGFEST EST
          WHERE EST.CODPROD = PRO.CODPROD AND EST.CODEMP IN (1)) AS ESTOQUE,
        (SELECT EXC.VLRVENDA FROM TGFEXC EXC WHERE EXC.CODPROD = PRO.CODPROD AND EXC.NUTAB =
@@ -116,6 +137,6 @@ export function configPadrao(): ConfigErp {
       campos: { codigo: 'codigo', nome: 'nome', unidade: 'unidade', estoque: 'estoque' },
       precos: { PSD: 'precos.PSD', PSCF30: 'precos.PSCF30', PSCF50: 'precos.PSCF50' },
     },
-    sankhya: { modo: 'gateway', url: '', sql: SQL_SANKHYA_PADRAO },
+    sankhya: { modo: 'gateway', url: '', sql: SQL_SANKHYA_PADRAO, leitura: 'auto', filiais: [] },
   };
 }

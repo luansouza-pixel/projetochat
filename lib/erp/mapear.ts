@@ -1,4 +1,4 @@
-import { configPadrao, ErroErp, type ConfigErp, type ProdutoErp, type TabelaPreco } from './tipos';
+import { configPadrao, ErroErp, type ConfigErp, type EstoqueFilial, type LeituraSankhya, type ProdutoErp, type TabelaPreco } from './tipos';
 
 // Funções puras da integração com o ERP: leitura da configuração, limpeza do texto buscado,
 // conversão da resposta (REST ou Sankhya) em ProdutoErp e o texto enviado no WhatsApp.
@@ -52,6 +52,7 @@ export function buscaParaSql(texto: string): string {
     .replace(/[̀-ͯ]/g, '')
     .toUpperCase()
     .replace(/[^A-Z0-9 \-./]/g, '')
+    .replace(/\s+/g, ' ')
     .trim();
   if (!/[A-Z0-9]/.test(t)) throw new ErroErp('Use letras e números para buscar o produto.');
   return t;
@@ -73,7 +74,12 @@ export function lerConfig(valor: unknown): ConfigErp {
   if (Array.isArray(v.tabelas)) {
     tabelas = v.tabelas
       .filter((t) => t && typeof t === 'object')
-      .map((t) => ({ codigo: String(t.codigo ?? '').trim().toUpperCase(), nome: String(t.nome ?? '').trim().slice(0, 40) }));
+      .map((t) => {
+        const tabela: TabelaPreco = { codigo: String(t.codigo ?? '').trim().toUpperCase(), nome: String(t.nome ?? '').trim().slice(0, 40) };
+        const codTab = Number(t.codTab);
+        if (Number.isInteger(codTab) && codTab > 0) tabela.codTab = codTab;
+        return tabela;
+      });
     if (!tabelas.length) throw new ErroErp('Cadastre pelo menos uma tabela de preço.');
     if (tabelas.length > 10) throw new ErroErp('No máximo 10 tabelas de preço.');
     const vistos = new Set<string>();
@@ -93,6 +99,8 @@ export function lerConfig(valor: unknown): ConfigErp {
 
   const s = (v.sankhya ?? {}) as Partial<ConfigErp['sankhya']>;
   const modos = ['gateway', 'oauth', 'direto'] as const;
+  const leituras: LeituraSankhya[] = ['auto', 'sql', 'servicos'];
+  const filiais = Array.isArray(s.filiais) ? [...new Set(s.filiais.map((x) => String(x).trim()).filter((x) => /^\d{1,6}$/.test(x)))].slice(0, 50) : [];
 
   const inteiro = (x: unknown, min: number, max: number, padraoN: number) => {
     const n = Number(x);
@@ -122,6 +130,8 @@ export function lerConfig(valor: unknown): ConfigErp {
       modo: modos.includes(s.modo as never) ? (s.modo as ConfigErp['sankhya']['modo']) : 'gateway',
       url: cortar(s.url, 500, '').trim(),
       sql: cortar(s.sql, 10000, padrao.sankhya.sql),
+      leitura: leituras.includes(s.leitura as LeituraSankhya) ? (s.leitura as LeituraSankhya) : 'auto',
+      filiais,
     },
   };
 }
@@ -146,29 +156,46 @@ export function mapearRest(resposta: unknown, config: ConfigErp): ProdutoErp[] {
       unidade: campos.unidade ? textoOuNulo(pegarCaminho(item, campos.unidade)) : null,
       estoque: lerNumero(pegarCaminho(item, campos.estoque)),
       precos: {},
+      estoquePorFilial: [],
     };
     for (const t of config.tabelas) p.precos[t.codigo] = precos[t.codigo] ? lerNumero(pegarCaminho(item, precos[t.codigo])) : null;
     return [p];
   });
 }
 
-/** Linhas do DbExplorerSP.executeQuery → produtos, pelos nomes das colunas */
-export function mapearSankhya(colunas: string[], linhas: unknown[][], config: ConfigErp): ProdutoErp[] {
+/** Nome da filial no painel pelo CODEMP; sem filial com esse código: "Empresa <CODEMP>" */
+export const nomeFilial = (codigo: string, nomes: Record<string, string>) => nomes[codigo] || `Empresa ${codigo}`;
+
+/**
+ * Linhas do DbExplorerSP.executeQuery → produtos, pelos nomes das colunas.
+ * ESTOQUE_<CODEMP> vira estoque por filial (só as filiais exibidas, quando a configuração lista alguma).
+ */
+export function mapearSankhya(colunas: string[], linhas: unknown[][], config: ConfigErp, nomesFiliais: Record<string, string> = {}): ProdutoErp[] {
   const indice = new Map(colunas.map((c, i) => [c.trim().toUpperCase(), i]));
   if (!indice.has('CODIGO')) throw new ErroErp('A consulta precisa devolver a coluna CODIGO (use "AS CODIGO").');
   const valor = (linha: unknown[], coluna: string) => {
     const i = indice.get(coluna);
     return i === undefined ? undefined : linha[i];
   };
+  const exibidas = config.sankhya.filiais;
+  const colunasFilial = [...indice.keys()]
+    .map((c) => /^ESTOQUE_(\d{1,6})$/.exec(c)?.[1])
+    .filter((c): c is string => Boolean(c) && (!exibidas.length || exibidas.includes(c!)));
   return linhas.flatMap((linha): ProdutoErp[] => {
     const codigo = textoOuNulo(valor(linha, 'CODIGO'));
     if (!codigo) return [];
+    const estoquePorFilial: EstoqueFilial[] = colunasFilial.flatMap((cod) => {
+      const quantidade = lerNumero(valor(linha, `ESTOQUE_${cod}`));
+      return quantidade === null ? [] : [{ codigo: cod, nome: nomeFilial(cod, nomesFiliais), quantidade }];
+    });
+    const total = indice.has('ESTOQUE') ? lerNumero(valor(linha, 'ESTOQUE')) : estoquePorFilial.length ? estoquePorFilial.reduce((s, f) => s + f.quantidade, 0) : null;
     const p: ProdutoErp = {
       codigo,
       nome: textoOuNulo(valor(linha, 'NOME')) ?? codigo,
       unidade: textoOuNulo(valor(linha, 'UNIDADE')),
-      estoque: lerNumero(valor(linha, 'ESTOQUE')),
+      estoque: total,
       precos: {},
+      estoquePorFilial,
     };
     for (const t of config.tabelas) p.precos[t.codigo] = lerNumero(valor(linha, `PRECO_${t.codigo}`));
     return [p];
@@ -187,8 +214,15 @@ export function textoProdutos(produtos: ProdutoErp[], tabela: TabelaPreco, busca
   const linhas = produtos.map((p) => {
     const unidade = p.unidade ? ` / ${p.unidade}` : '';
     const preco = p.precos[tabela.codigo];
-    const estoque = p.estoque === null ? 'consulte' : p.estoque > 0 ? `${formatarQuantidade(p.estoque)}${p.unidade ? ` ${p.unidade}` : ''}` : 'sem estoque';
-    return [`*${p.codigo} - ${p.nome}*`, `Preço (${tabela.nome}): ${preco === null || preco === undefined ? 'sem preço nesta tabela' : `${formatarMoeda(preco)}${unidade}`}`, `Disponível: ${estoque}`].join('\n');
+    const qtd = (n: number | null) => (n === null ? 'consulte' : n > 0 ? `${formatarQuantidade(n)}${p.unidade ? ` ${p.unidade}` : ''}` : 'sem estoque');
+    const precoTexto = preco === null || preco === undefined ? 'sem preço nesta tabela' : `${formatarMoeda(preco)}${unidade}`;
+    // O orçamento usa a tabela do instalador no Sankhya: o preço da consulta é só referência
+    const partes = [`*${p.codigo} - ${p.nome}*`, `Preço de referência (${tabela.nome}): ${precoTexto}`];
+    if (p.estoquePorFilial?.length) {
+      for (const f of p.estoquePorFilial) partes.push(`${f.nome}: ${qtd(f.quantidade)}`);
+      partes.push(`Total disponível: ${qtd(p.estoque)}`);
+    } else partes.push(`Disponível: ${qtd(p.estoque)}`);
+    return partes.join('\n');
   });
   const titulo = produtos.length === 1 ? 'Encontrei este produto:' : `Encontrei ${produtos.length} produtos:`;
   return `${titulo}\n\n${linhas.join('\n\n')}`;

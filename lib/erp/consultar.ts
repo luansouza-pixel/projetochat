@@ -49,6 +49,12 @@ export function mesclarCredenciaisErp(atual: unknown, novas: unknown): Record<st
   return base;
 }
 
+/** CODEMP (Filial.codigo) → nome da filial, para o estoque por filial do Sankhya */
+export async function nomesFiliaisErp(empresaId: number): Promise<Record<string, string>> {
+  const filiais = await prisma.filial.findMany({ where: { empresaId }, select: { codigo: true, nome: true } });
+  return Object.fromEntries(filiais.map((f) => [f.codigo.trim(), f.nome]));
+}
+
 export async function executarConsulta(
   empresaId: number,
   tipo: TipoIntegracaoErp,
@@ -57,7 +63,7 @@ export async function executarConsulta(
   busca: string,
 ): Promise<ResultadoConsulta> {
   const texto = limparBusca(busca);
-  const r = tipo === 'SANKHYA' ? await consultarSankhya(empresaId, config, cred, texto) : await consultarRest(config, cred, texto);
+  const r = tipo === 'SANKHYA' ? await consultarSankhya(empresaId, config, cred, texto, await nomesFiliaisErp(empresaId)) : await consultarRest(config, cred, texto);
   return { ...r, produtos: r.produtos.slice(0, config.maxResultados) };
 }
 

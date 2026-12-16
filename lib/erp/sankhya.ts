@@ -1,10 +1,10 @@
 import { createHash } from 'crypto';
 import { chamarErp, trecho } from './http';
-import { buscaParaSql, mapearSankhya } from './mapear';
-import { ErroErp, type ConfigErp, type CredenciaisErp, type ResultadoConsulta } from './tipos';
+import { buscaParaSql, lerNumero, mapearSankhya, nomeFilial } from './mapear';
+import { ErroErp, ErroSemPermissao, type ConfigErp, type CredenciaisErp, type ProdutoErp, type ResultadoConsulta } from './tipos';
 
 // Conector Sankhya: login (gateway com token + appkey, gateway OAuth ou servidor direto)
-// e consulta SQL pelo serviço DbExplorerSP.executeQuery. Só leitura.
+// e chamadas aos serviços do mge (DbExplorerSP para SQL, CRUDServiceProvider.loadRecords para leitura sem SQL).
 
 const GATEWAY = 'https://api.sankhya.com.br';
 const SESSAO_MS = 20 * 60 * 1000;
@@ -106,51 +106,224 @@ async function entrar(config: ConfigErp, cred: CredenciaisErp): Promise<Sessao> 
   return { tipo: 'jsession', valor: id, expira: Date.now() + SESSAO_MS };
 }
 
-type RespostaConsulta = { status?: string; responseBody?: { fieldsMetadata?: { name?: string }[]; rows?: unknown[][] } };
+type RespostaServico = { status?: string; statusMessage?: unknown; responseBody?: unknown };
 
-async function executar(config: ConfigErp, sessao: Sessao, sql: string) {
+async function postarServico(config: ConfigErp, sessao: Sessao, servico: string, requestBody: object) {
   const cabecalhos: Record<string, string> = { 'Content-Type': 'application/json' };
   if (sessao.tipo === 'bearer') cabecalhos.Authorization = `Bearer ${sessao.valor}`;
   else cabecalhos.Cookie = `JSESSIONID=${sessao.valor}`;
   if (sessao.xToken) cabecalhos['X-Token'] = sessao.xToken;
-  return chamarErp(urlServico(config, 'DbExplorerSP.executeQuery', sessao), {
+  return chamarErp(urlServico(config, servico, sessao), {
     method: 'POST',
     headers: cabecalhos,
-    body: JSON.stringify({ serviceName: 'DbExplorerSP.executeQuery', requestBody: { sql } }),
+    body: JSON.stringify({ serviceName: servico, requestBody }),
   });
 }
 
-const sessaoVencida = (status: number, corpo: unknown) => status === 401 || (corpo as RespostaConsulta | null)?.status === '3';
+const sessaoVencida = (status: number, corpo: unknown) => status === 401 || (corpo as RespostaServico | null)?.status === '3';
+const semAcento = (t: string) => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+const ehRecusaPorPermissao = (t: string) => /permiss|acesso negado|nao autorizado/.test(semAcento(t));
 
-export async function consultarSankhya(empresaId: number, config: ConfigErp, cred: CredenciaisErp, busca: string): Promise<ResultadoConsulta> {
-  const sql = montarSql(config.sankhya.sql, busca);
+/**
+ * Chama um serviço do Sankhya com a sessão guardada (entra de novo uma vez se ela venceu antes da hora).
+ * Devolve o responseBody. status ≠ '1' → ErroErp com a mensagem do Sankhya; recusa por permissão → ErroSemPermissao.
+ */
+export async function chamarServico(
+  empresaId: number,
+  config: ConfigErp,
+  cred: CredenciaisErp,
+  servico: string,
+  requestBody: object,
+  rotulo = `a chamada ${servico}`,
+): Promise<unknown> {
   const chave = chaveSessao(empresaId, config, cred);
-
   let sessao = sessoes.get(chave);
   if (!sessao || sessao.expira < Date.now()) {
     sessao = await entrar(config, cred);
     sessoes.set(chave, sessao);
   }
-  let r = await executar(config, sessao, sql);
-  // Sessão expirada no Sankhya antes da hora: entra de novo uma vez
+  let r = await postarServico(config, sessao, servico, requestBody);
   if (sessaoVencida(r.status, r.corpo)) {
     sessao = await entrar(config, cred);
     sessoes.set(chave, sessao);
-    r = await executar(config, sessao, sql);
+    r = await postarServico(config, sessao, servico, requestBody);
   }
 
-  const corpo = r.corpo as RespostaConsulta | null;
-  if (r.status >= 400 && !corpo) throw new ErroErp(`O Sankhya respondeu HTTP ${r.status}: ${trecho(r.texto) || 'sem detalhes'}`);
+  const corpo = r.corpo as RespostaServico | null;
+  if (r.status >= 400 && !corpo) throw new ErroErp(`O Sankhya respondeu HTTP ${r.status}: ${semSegredos(trecho(r.texto), cred) || 'sem detalhes'}`);
   if (!corpo || corpo.status !== '1') {
     const motivo = semSegredos(mensagemSankhya(corpo) || trecho(r.texto), cred) || 'sem detalhes';
-    throw new ErroErp(`O Sankhya recusou a consulta: ${motivo}`);
+    const mensagem = `O Sankhya recusou ${rotulo}: ${motivo}`;
+    throw ehRecusaPorPermissao(motivo) ? new ErroSemPermissao(mensagem) : new ErroErp(mensagem);
   }
-  const colunas = (corpo.responseBody?.fieldsMetadata ?? []).map((c) => String(c.name ?? ''));
-  const linhas = corpo.responseBody?.rows ?? [];
-  return { produtos: mapearSankhya(colunas, linhas, config), amostra: { colunas, primeiraLinha: linhas[0] ?? null } };
+  return corpo.responseBody;
 }
 
-/** Para os testes e para "Salvar": esquece as sessões abertas desta empresa */
+/** Registros do loadRecords (entities.entity com f0..fn, ou um objeto só quando há 1 registro) → objetos por nome de campo */
+export function lerRegistros(responseBody: unknown): Record<string, string | null>[] {
+  type Campo = { name?: unknown };
+  const ent = (responseBody as { entities?: { metadata?: { fields?: { field?: Campo | Campo[] } }; entity?: unknown } } | null)?.entities;
+  if (!ent) return [];
+  const campos = ent.metadata?.fields?.field;
+  const nomes = (Array.isArray(campos) ? campos : campos ? [campos] : []).map((c) => String(c.name ?? '').toUpperCase());
+  const brutos = ent.entity;
+  const registros = (Array.isArray(brutos) ? brutos : brutos ? [brutos] : []) as Record<string, { $?: unknown } | undefined>[];
+  return registros.map((r) => Object.fromEntries(nomes.map((n, i) => [n, r[`f${i}`]?.$ === undefined ? null : String(r[`f${i}`]!.$)])));
+}
+
+export type ParametroSankhya = { valor: string | number; tipo: 'S' | 'I' | 'D' | 'F' };
+
+/** CRUDServiceProvider.loadRecords: valores sempre como parâmetros ("?"), nunca dentro da expressão */
+export async function carregarRegistros(
+  empresaId: number,
+  config: ConfigErp,
+  cred: CredenciaisErp,
+  entidade: string,
+  campos: string[],
+  expressao: string,
+  parametros: ParametroSankhya[],
+): Promise<Record<string, string | null>[]> {
+  const corpo = await chamarServico(
+    empresaId,
+    config,
+    cred,
+    'CRUDServiceProvider.loadRecords',
+    {
+      dataSet: {
+        rootEntity: entidade,
+        includePresentationFields: 'N',
+        offsetPage: '0',
+        criteria: { expression: { $: expressao }, parameter: parametros.map((p) => ({ $: String(p.valor), type: p.tipo })) },
+        entity: { fieldset: { list: campos.join(',') } },
+      },
+    },
+    `a leitura de ${entidade}`,
+  );
+  return lerRegistros(corpo);
+}
+
+const marcadores = (n: number) => Array.from({ length: n }, () => '?').join(', ');
+const hojeSankhya = () => new Intl.DateTimeFormat('pt-BR', { timeZone: 'America/Sao_Paulo', day: '2-digit', month: '2-digit', year: 'numeric' }).format(new Date());
+
+/** Leitura sem SQL: Produto (ativos), Estoque (estoque − reservado por CODEMP) e preço vigente de cada tabela com CODTAB */
+export async function consultarSankhyaServicos(
+  empresaId: number,
+  config: ConfigErp,
+  cred: CredenciaisErp,
+  busca: string,
+  nomesFiliais: Record<string, string> = {},
+): Promise<ResultadoConsulta> {
+  const termo = buscaParaSql(busca);
+  const like = { valor: `%${termo}%`, tipo: 'S' } as const;
+  const numerico = /^\d{1,10}$/.test(termo);
+  const achados = await carregarRegistros(
+    empresaId,
+    config,
+    cred,
+    'Produto',
+    ['CODPROD', 'DESCRPROD', 'CODVOL'],
+    numerico ? "this.ATIVO = 'S' AND (this.CODPROD = ? OR UPPER(this.DESCRPROD) LIKE ?)" : "this.ATIVO = 'S' AND UPPER(this.DESCRPROD) LIKE ?",
+    numerico ? [{ valor: termo, tipo: 'I' }, like] : [like],
+  );
+  const base = achados.filter((r) => r.CODPROD).slice(0, config.maxResultados);
+  if (!base.length) return { produtos: [] };
+  const codigos = base.map((r) => r.CODPROD!);
+  const paramCodigos = codigos.map((c) => ({ valor: c, tipo: 'I' }) as const);
+
+  // Filiais exibidas: as da configuração; sem nenhuma marcada, as filiais do painel com código numérico
+  const exibidas = config.sankhya.filiais.length ? config.sankhya.filiais : Object.keys(nomesFiliais).filter((c) => /^\d{1,6}$/.test(c));
+  const estoques = await carregarRegistros(
+    empresaId,
+    config,
+    cred,
+    'Estoque',
+    ['CODPROD', 'CODEMP', 'ESTOQUE', 'RESERVADO'],
+    `this.CODPROD IN (${marcadores(codigos.length)})${exibidas.length ? ` AND this.CODEMP IN (${marcadores(exibidas.length)})` : ''}`,
+    [...paramCodigos, ...exibidas.map((c) => ({ valor: c, tipo: 'I' }) as const)],
+  );
+  const porProduto = new Map<string, Map<string, number>>();
+  for (const e of estoques) {
+    if (!e.CODPROD || !e.CODEMP) continue;
+    const emps = porProduto.get(e.CODPROD) ?? new Map<string, number>();
+    emps.set(e.CODEMP, (emps.get(e.CODEMP) ?? 0) + (lerNumero(e.ESTOQUE) ?? 0) - (lerNumero(e.RESERVADO) ?? 0));
+    porProduto.set(e.CODPROD, emps);
+  }
+
+  // Preço vigente: maior NUTAB com DTVIGOR ≤ hoje para o CODTAB da tabela, depois VLRVENDA da exceção
+  const precos = new Map<string, Map<string, number | null>>();
+  for (const tabela of config.tabelas) {
+    if (!tabela.codTab) continue;
+    const versoes = await carregarRegistros(empresaId, config, cred, 'TabelaPreco', ['NUTAB', 'CODTAB', 'DTVIGOR'], 'this.CODTAB = ? AND this.DTVIGOR <= ?', [
+      { valor: tabela.codTab, tipo: 'I' },
+      { valor: hojeSankhya(), tipo: 'D' },
+    ]);
+    const nutab = Math.max(...versoes.map((v) => lerNumero(v.NUTAB) ?? -1));
+    if (nutab < 0) continue;
+    const excecoes = await carregarRegistros(empresaId, config, cred, 'Excecao', ['CODPROD', 'NUTAB', 'VLRVENDA'], `this.NUTAB = ? AND this.CODPROD IN (${marcadores(codigos.length)})`, [
+      { valor: nutab, tipo: 'I' },
+      ...paramCodigos,
+    ]);
+    const daTabela = new Map<string, number | null>();
+    for (const x of excecoes) if (x.CODPROD) daTabela.set(x.CODPROD, lerNumero(x.VLRVENDA));
+    precos.set(tabela.codigo, daTabela);
+  }
+
+  const produtos: ProdutoErp[] = base.map((r) => {
+    const codigo = r.CODPROD!;
+    const emps = [...(porProduto.get(codigo) ?? new Map<string, number>()).entries()].sort((a, b) => Number(a[0]) - Number(b[0]));
+    const estoquePorFilial = emps.map(([cod, quantidade]) => ({ codigo: cod, nome: nomeFilial(cod, nomesFiliais), quantidade }));
+    const p: ProdutoErp = {
+      codigo,
+      nome: r.DESCRPROD || codigo,
+      unidade: r.CODVOL || null,
+      estoque: estoquePorFilial.reduce((s, f) => s + f.quantidade, 0),
+      precos: {},
+      estoquePorFilial,
+    };
+    for (const t of config.tabelas) p.precos[t.codigo] = precos.get(t.codigo)?.get(codigo) ?? null;
+    return p;
+  });
+  return { produtos, amostra: { servicos: true, primeiroRegistro: base[0] } };
+}
+
+type CorpoConsulta = { fieldsMetadata?: { name?: string }[]; rows?: unknown[][] } | null;
+
+async function consultarSankhyaSql(empresaId: number, config: ConfigErp, cred: CredenciaisErp, busca: string, nomesFiliais: Record<string, string>): Promise<ResultadoConsulta> {
+  const sql = montarSql(config.sankhya.sql, busca);
+  const corpo = (await chamarServico(empresaId, config, cred, 'DbExplorerSP.executeQuery', { sql }, 'a consulta')) as CorpoConsulta;
+  const colunas = (corpo?.fieldsMetadata ?? []).map((c) => String(c.name ?? ''));
+  const linhas = corpo?.rows ?? [];
+  return { produtos: mapearSankhya(colunas, linhas, config, nomesFiliais), amostra: { colunas, primeiraLinha: linhas[0] ?? null } };
+}
+
+// Empresas cujo Sankhya recusou o DbExplorerSP por permissão: usam os serviços por 1 h antes de tentar o SQL de novo
+const gl = globalThis as unknown as { __leituraServicosSankhya?: Map<number, number> };
+const usaServicosAte = (gl.__leituraServicosSankhya ??= new Map());
+const UMA_HORA_MS = 3600 * 1000;
+
+/** Consulta de produtos: SQL, serviços padrão ou automático (SQL e, se recusado por permissão, serviços) */
+export async function consultarSankhya(
+  empresaId: number,
+  config: ConfigErp,
+  cred: CredenciaisErp,
+  busca: string,
+  nomesFiliais: Record<string, string> = {},
+): Promise<ResultadoConsulta> {
+  const leitura = config.sankhya.leitura ?? 'auto';
+  if (leitura === 'servicos' || (leitura === 'auto' && (usaServicosAte.get(empresaId) ?? 0) > Date.now())) {
+    return consultarSankhyaServicos(empresaId, config, cred, busca, nomesFiliais);
+  }
+  try {
+    return await consultarSankhyaSql(empresaId, config, cred, busca, nomesFiliais);
+  } catch (e) {
+    if (leitura !== 'auto' || !(e instanceof ErroSemPermissao)) throw e;
+    usaServicosAte.set(empresaId, Date.now() + UMA_HORA_MS);
+    return consultarSankhyaServicos(empresaId, config, cred, busca, nomesFiliais);
+  }
+}
+
+/** Para os testes e para "Salvar": esquece as sessões abertas e o caminho de leitura desta empresa */
 export function esquecerSessoesSankhya(empresaId: number) {
   for (const chave of sessoes.keys()) if (chave.startsWith(`${empresaId}:`)) sessoes.delete(chave);
+  usaServicosAte.delete(empresaId);
 }
