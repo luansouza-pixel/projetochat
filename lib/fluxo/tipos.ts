@@ -33,7 +33,25 @@ export type PassoConsultaProduto = PassoBase & {
   orcamento?: string | null;
 };
 
-export type Passo = PassoMensagem | PassoMenu | PassoPergunta | PassoTransferir | PassoHorario | PassoEncerrar | PassoConsultaProduto;
+/**
+ * Orçamento pelo WhatsApp (lib/orcamento/conversa.ts): carrinho → cliente → resumo → grava no Sankhya e envia o PDF.
+ * tabela = preço de referência mostrado nos produtos buscados (o orçamento usa a tabela do parceiro no Sankhya).
+ */
+export type PassoOrcamento = PassoBase & { tipo: 'orcamento'; tabela: string; proximo: string | null };
+
+/** Últimos 5 orçamentos enviados do número, com "Reenviar PDF" e "Quero fechar pedido" */
+export type PassoMeusOrcamentos = PassoBase & { tipo: 'meus_orcamentos'; proximo: string | null };
+
+export type Passo =
+  | PassoMensagem
+  | PassoMenu
+  | PassoPergunta
+  | PassoTransferir
+  | PassoHorario
+  | PassoEncerrar
+  | PassoConsultaProduto
+  | PassoOrcamento
+  | PassoMeusOrcamentos;
 export type TipoPasso = Passo['tipo'];
 
 export type Definicao = { inicio: string; passos: Passo[] };
@@ -50,11 +68,13 @@ export type EstadoFluxo = {
   atualizadoEm: string;
   /** Passo de consulta: produtos da última busca (lista) e o escolhido (detalhe com as opções) */
   consulta?: { produtos: ProdutoConsulta[]; escolhido?: string };
+  /** Passos de orçamento: onde a conversa está (formato de lib/orcamento/conversa.ts) */
+  orcamento?: unknown;
 };
 
 /** Produto achado numa consulta do bot; detalhe = texto pronto (preço de referência e estoque) */
 export type ProdutoConsulta = { codigo: string; nome: string; unidade: string | null; detalhe: string };
 
-export const TIPOS_PASSO: TipoPasso[] = ['mensagem', 'menu', 'pergunta', 'consulta_produto', 'transferir', 'horario', 'encerrar'];
+export const TIPOS_PASSO: TipoPasso[] = ['mensagem', 'menu', 'pergunta', 'consulta_produto', 'orcamento', 'meus_orcamentos', 'transferir', 'horario', 'encerrar'];
 /** produto = último texto procurado num passo de consulta */
 export const VARIAVEIS_RESERVADAS = ['nome', 'vendedor', 'produto'];

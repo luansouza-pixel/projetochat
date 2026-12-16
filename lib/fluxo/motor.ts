@@ -14,10 +14,15 @@ export const TEXTO_RODAPE_LISTA = 'Responda com o número ou faça outra busca.'
 const FUSO = 'America/Sao_Paulo';
 
 /** consultar = quem chamou busca no ERP e devolve o resultado em continuarAposConsulta (o motor é síncrono) */
+/** orcamento = quem chamou conduz o passo de orçamento (lib/orcamento/conversa.ts) e devolve o fim em continuarAposOrcamento */
 export type AcaoFluxo =
-  | { tipo: 'transferir'; destino: DestinoTransferencia }
+  | { tipo: 'transferir'; destino: DestinoTransferencia; nota?: string }
   | { tipo: 'encerrar' }
-  | { tipo: 'consultar'; busca: string; tabela: string };
+  | { tipo: 'consultar'; busca: string; tabela: string }
+  | { tipo: 'orcamento'; passo: string; texto?: string };
+
+/** Como o passo de orçamento terminou: segue o fluxo, volta ao início ou passa ao vendedor com uma nota interna */
+export type FimOrcamento = 'proximo' | 'menu' | { transferir: string };
 /**
  * Resultado da consulta ao ERP: o texto já formatado e os produtos (para a lista e o detalhe),
  * ou falha (ERP fora do ar / integração desligada)
@@ -77,6 +82,7 @@ function criarExecucao(definicao: Definicao, novo: EstadoFluxo, ctx: ContextoFlu
     let automaticos = 0;
     novo.erros = 0;
     delete novo.consulta;
+    delete novo.orcamento;
     for (;;) {
       const p = id ? passos.get(id) : undefined;
       if (!p) return chamarAtendente();
@@ -109,6 +115,11 @@ function criarExecucao(definicao: Definicao, novo: EstadoFluxo, ctx: ContextoFlu
           saidas.push(preencher(p.texto));
           novo.passo = null;
           return { estado: novo, saidas, acao: { tipo: 'encerrar' } };
+        case 'orcamento':
+        case 'meus_orcamentos':
+          // O passo é conduzido fora do motor (banco e ERP); fica parado nele até terminar
+          novo.passo = p.id;
+          return { estado: novo, saidas, acao: { tipo: 'orcamento', passo: p.id } };
         default:
           // Tipo que este motor não conhece (fluxo gravado por versão mais nova): equipe assume
           return chamarAtendente();
@@ -193,6 +204,10 @@ export function avancar(definicao: Definicao, estado: EstadoFluxo | null, entrad
     return { estado: novo, saidas, acao: { tipo: 'consultar', busca: texto, tabela: consulta.tabela } };
   }
 
+  if (atual!.tipo === 'orcamento' || atual!.tipo === 'meus_orcamentos') {
+    return { estado: novo, saidas, acao: { tipo: 'orcamento', passo: atual!.id, texto } };
+  }
+
   // Estado parado num passo que não espera resposta (não acontece com fluxo publicado): recomeça
   return executarDesde(definicao.inicio);
 }
@@ -235,4 +250,19 @@ export function continuarAposConsulta(definicao: Definicao, estado: EstadoFluxo,
     saidas.push(textoListaProdutos(produtos));
   }
   return { estado: novo, saidas };
+}
+
+/** Segue o fluxo depois que o passo de orçamento terminou (o vendedor do cadastro recebe as transferências) */
+export function continuarAposOrcamento(definicao: Definicao, estado: EstadoFluxo, fim: FimOrcamento, ctx: ContextoFluxo): ResultadoFluxo {
+  const novo: EstadoFluxo = { ...estado, variaveis: { ...estado.variaveis }, atualizadoEm: ctx.agora.toISOString() };
+  delete novo.orcamento;
+  const saidas: string[] = [];
+  const { passos, executarDesde } = criarExecucao(definicao, novo, ctx, saidas);
+  if (typeof fim === 'object') {
+    novo.passo = null;
+    return { estado: novo, saidas, acao: { tipo: 'transferir', destino: { tipo: 'vendedor' }, nota: fim.transferir } };
+  }
+  const passo = estado.passo ? passos.get(estado.passo) : undefined;
+  if (fim === 'menu' || !passo || (passo.tipo !== 'orcamento' && passo.tipo !== 'meus_orcamentos')) return executarDesde(definicao.inicio);
+  return executarDesde(passo.proximo);
 }

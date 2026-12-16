@@ -6,8 +6,9 @@ import { prisma } from '../prisma';
 import { enfileirar } from '../whatsapp/fila';
 import { consultarErp } from '../erp/consultar';
 import { montarResultadoConsulta } from './consulta';
-import { avancar, continuarAposConsulta, type ContextoFluxo, type ResultadoConsultaFluxo, type ResultadoFluxo } from './motor';
-import type { Definicao, DestinoTransferencia, EstadoFluxo } from './tipos';
+import { conduzirOrcamento, type SaidaOrcamento } from '../orcamento/conversa';
+import { avancar, continuarAposConsulta, continuarAposOrcamento, type ContextoFluxo, type ResultadoConsultaFluxo, type ResultadoFluxo } from './motor';
+import type { Definicao, DestinoTransferencia, EstadoFluxo, PassoMeusOrcamentos, PassoOrcamento } from './tipos';
 
 // Fluxo do bot nas conversas do WhatsApp (spec §6.3). Roda só enquanto a conversa está no BOT,
 // para contatos já liberados; as respostas saem pela fila de envio, na ordem.
@@ -68,23 +69,59 @@ export async function executarFluxo(p: {
 
   // Antes de qualquer dado do ERP: parceiro inativo/bloqueado no Sankhya é tratado como não autorizado
   let parceiro: Awaited<ReturnType<typeof situacaoParceiro>> = 'sem_verificacao';
-  if (inicial.acao?.tipo === 'consultar' && p.autorizado.codParc) {
+  if ((inicial.acao?.tipo === 'consultar' || inicial.acao?.tipo === 'orcamento') && p.autorizado.codParc) {
     parceiro = await situacaoParceiro(p.canal.empresaId, p.autorizado.codParc);
     if (parceiro === 'inativo') {
       await bloquearParceiroInativo(p.conversaId, { ...inicial.estado, passo: null }, p.departamentoPadraoId);
       return true;
     }
   }
-  const r = await comConsulta(fluxo.definicao, inicial, ctx, p.canal.empresaId, parceiro === 'desconhecido');
+  let r = await comConsulta(fluxo.definicao, inicial, ctx, p.canal.empresaId, parceiro === 'desconhecido');
+  const envios: SaidaOrcamento[] = [...r.saidas];
+
+  // Passos de orçamento: conduzidos fora do motor; ao terminar, o fluxo segue (pode cair em outro passo de orçamento)
+  for (let voltas = 0; r.acao?.tipo === 'orcamento' && voltas < 5; voltas++) {
+    const acao = r.acao;
+    const passo = fluxo.definicao.passos.find((x) => x.id === acao.passo) as PassoOrcamento | PassoMeusOrcamentos | undefined;
+    if (!passo || !p.autorizado.id) {
+      r = continuarAposOrcamento(fluxo.definicao, r.estado, { transferir: 'Passo de orçamento sem número cadastrado.' }, ctx);
+      break;
+    }
+    const o = await conduzirOrcamento({
+      conversaId: p.conversaId,
+      empresaId: p.canal.empresaId,
+      autorizado: { id: p.autorizado.id, nome: p.autorizado.nome, codParc: p.autorizado.codParc ?? null, testador: p.autorizado.testador ?? false, filialId: p.autorizado.filialId ?? null, vendedorId: p.autorizado.vendedorId },
+      passo,
+      texto: acao.texto,
+      variaveis: r.estado.variaveis,
+      subestado: r.estado.orcamento,
+      agora: p.agora,
+    });
+    envios.push(...o.saidas);
+    // O produto escolhido na consulta só vale para a entrada no orçamento
+    if (acao.texto === undefined) delete r.estado.variaveis.produtoEscolhido;
+    if (!o.fim) {
+      r = { estado: { ...r.estado, orcamento: o.subestado }, saidas: [] };
+      break;
+    }
+    r = continuarAposOrcamento(fluxo.definicao, r.estado, o.fim, ctx);
+    envios.push(...r.saidas);
+  }
 
   // Estado primeiro: se um envio falhar, a próxima mensagem continua do ponto certo
   await prisma.conversa.update({ where: { id: p.conversaId }, data: { fluxoEstado: r.estado as unknown as Prisma.InputJsonObject } });
-  for (const texto of r.saidas) await enfileirar({ conversaId: p.conversaId, origem: 'BOT', conteudo: { tipo: 'texto', texto } });
+  for (const envio of envios) {
+    const conteudo =
+      typeof envio === 'string'
+        ? ({ tipo: 'texto', texto: envio } as const)
+        : ({ tipo: 'midia', midia: 'documento', arquivoId: envio.documentoArquivoId, legenda: envio.legenda } as const);
+    await enfileirar({ conversaId: p.conversaId, origem: 'BOT', conteudo });
+  }
 
   if (r.acao?.tipo === 'transferir') {
     const destino = await resolverDestino(r.acao.destino, p.canal.empresaId, vendedor?.id ?? null, p.departamentoPadraoId);
     const { count } = await prisma.conversa.updateMany({ where: { id: p.conversaId, status: 'BOT' }, data: { status: 'FILA', ...destino } });
-    if (count) await registrarEventoSistema(p.conversaId, notaTransferencia(r.estado.variaveis));
+    if (count) await registrarEventoSistema(p.conversaId, r.acao.nota ?? notaTransferencia(r.estado.variaveis));
   } else if (r.acao?.tipo === 'encerrar') {
     const { count } = await prisma.conversa.updateMany({
       where: { id: p.conversaId, status: 'BOT' },

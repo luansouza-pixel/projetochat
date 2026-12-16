@@ -175,28 +175,28 @@ describe('modelo do instalador', () => {
     expect(validarDefinicao(modelo, [1]).problemas).toEqual([]);
   });
 
-  it('no horário: boas-vindas, menu, pergunta dos itens e transferência ao vendedor', () => {
+  it('no horário: boas-vindas, menu, consulta, orçamento, meus orçamentos e vendedor', () => {
     const inicio = conversa(['oi'], modelo);
     expect(inicio.saidas).toHaveLength(2);
     expect(inicio.saidas[0]).toContain('João');
-    expect(inicio.saidas[1]).toMatch(/\n\n1 - Fazer orçamento\n2 - Falar com vendedor\n3 - Lojas e horário$/);
-    expect(conversa(['oi', '1'], modelo).saidas).toEqual(['Quais produtos e quantidades?']);
-    const fim = conversa(['oi', '1', 'cabo 10m'], modelo);
-    expect(fim.acao).toEqual({ tipo: 'transferir', destino: { tipo: 'vendedor' } });
-    expect(fim.estado.variaveis).toEqual({ itens: 'cabo 10m' });
-    expect(conversa(['oi', '2'], modelo).acao).toEqual({ tipo: 'transferir', destino: { tipo: 'vendedor' } });
+    expect(inicio.saidas[1]).toMatch(/\n\n1 - Consultar produto\n2 - Fazer orçamento\n3 - Meus orçamentos\n4 - Falar com vendedor\n5 - Lojas e horário$/);
+    expect(conversa(['oi', '1'], modelo).saidas).toEqual(['Digite o código ou o nome do produto:']);
+    expect(conversa(['oi', '1', 'cabo'], modelo).acao).toEqual({ tipo: 'consultar', busca: 'cabo', tabela: 'PSD' });
+    expect(conversa(['oi', '2'], modelo).acao).toEqual({ tipo: 'orcamento', passo: 'orcamento' });
+    expect(conversa(['oi', '3'], modelo).acao).toEqual({ tipo: 'orcamento', passo: 'meus_orcamentos' });
+    expect(conversa(['oi', '4'], modelo).acao).toEqual({ tipo: 'transferir', destino: { tipo: 'vendedor' } });
   });
 
   it('"Lojas e horário" responde e volta ao menu', () => {
-    const r = conversa(['oi', '3'], modelo);
+    const r = conversa(['oi', '5'], modelo);
     expect(r.saidas).toHaveLength(2);
-    expect(r.saidas[1]).toContain('1 - Fazer orçamento');
+    expect(r.saidas[1]).toContain('2 - Fazer orçamento');
     expect(r.estado.passo).toBe(conversa(['oi'], modelo).estado.passo);
   });
 
   it('sábado 10:00 está no horário; sábado 13:00 e domingo avisam e vão para o departamento padrão', () => {
     const em = (iso: string) => avancar(modelo, null, { texto: 'oi' }, ctx(new Date(iso)));
-    expect(em('2026-12-12T13:00:00Z').saidas[1]).toContain('1 - Fazer orçamento');
+    expect(em('2026-12-12T13:00:00Z').saidas[1]).toContain('2 - Fazer orçamento');
     for (const iso of ['2026-12-12T16:00:00Z', '2026-12-13T13:00:00Z']) {
       const r = em(iso);
       expect(r.saidas.at(-1)).toContain('fora do horário');

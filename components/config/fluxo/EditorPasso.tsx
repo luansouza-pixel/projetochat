@@ -37,7 +37,7 @@ function lerDestino(valor: string): DestinoTransferencia {
 // Coluna do meio: campos do passo selecionado, conforme o tipo.
 export function EditorPasso({ passo, passos, departamentos, aoMudar }: Props) {
   const { cores } = useUi();
-  const { dados: erp } = useDados<{ ativo: boolean; configurada: boolean; tabelas: { codigo: string; nome: string }[] }>(passo.tipo === 'consulta_produto' ? '/api/erp/tabelas' : null);
+  const { dados: erp } = useDados<{ ativo: boolean; configurada: boolean; tabelas: { codigo: string; nome: string }[] }>(passo.tipo === 'consulta_produto' || passo.tipo === 'orcamento' ? '/api/erp/tabelas' : null);
   const variaveis = passos.flatMap((p) => (p.tipo === 'pergunta' && p.variavel ? [`{${p.variavel}}`] : []));
   const dica = `Pode usar {nome} (nome do cadastro), {vendedor} (vendedor do cadastro)${variaveis.length ? ` e as respostas: ${variaveis.join(', ')}` : ''}.`;
 
@@ -52,6 +52,23 @@ export function EditorPasso({ passo, passos, departamentos, aoMudar }: Props) {
       ))}
     </Selecao>
   );
+
+  const seletorTabela = (valor: string, mudar: (tabela: string) => void, rotulo = 'Preço mostrado (tabela do ERP)') => (
+    <Selecao rotulo={rotulo} value={valor} onChange={(e) => mudar(e.target.value)}>
+      {erp && !erp.tabelas.some((t) => t.codigo === valor) && <option value={valor}>{valor} (não existe na integração)</option>}
+      {(erp?.tabelas ?? [{ codigo: valor, nome: valor }]).map((t) => (
+        <option key={t.codigo} value={t.codigo}>
+          {t.nome}
+        </option>
+      ))}
+    </Selecao>
+  );
+  const avisoErpDesligado = erp && !erp.ativo && (
+    <p style={{ fontSize: 12, color: cores.warning, margin: '-6px 0 12px' }}>
+      A integração com o ERP está {erp.configurada ? 'desligada' : 'sem configurar'} (Configurações → Integração ERP). Até ligar, o bot avisa que está indisponível e chama um atendente.
+    </p>
+  );
+  const passosDeOrcamento = passos.filter((p) => p.tipo === 'orcamento');
 
   const campoTexto = (rotulo: string, valor: string, mudar: (texto: string) => void, opcional = false) => (
     <>
@@ -134,23 +151,40 @@ export function EditorPasso({ passo, passos, departamentos, aoMudar }: Props) {
       {passo.tipo === 'consulta_produto' && (
         <>
           {campoTexto('Pergunta (pede o código ou o nome)', passo.texto, (texto) => aoMudar({ ...passo, texto }))}
-          <Selecao rotulo="Preço mostrado (tabela do ERP)" value={passo.tabela} onChange={(e) => aoMudar({ ...passo, tabela: e.target.value })}>
-            {erp && !erp.tabelas.some((t) => t.codigo === passo.tabela) && <option value={passo.tabela}>{passo.tabela} (não existe na integração)</option>}
-            {(erp?.tabelas ?? [{ codigo: passo.tabela, nome: passo.tabela }]).map((t) => (
-              <option key={t.codigo} value={t.codigo}>
-                {t.nome}
+          {seletorTabela(passo.tabela, (tabela) => aoMudar({ ...passo, tabela }))}
+          {avisoErpDesligado}
+          <p style={{ fontSize: 11, color: cores.textMuted, margin: '-6px 0 12px' }}>
+            Vários produtos: o bot manda uma lista numerada. Um produto: código, nome, preço de referência desta tabela e disponível, com as opções <b>Nova consulta</b> e <b>Menu</b>. Não encontrou: pede outro texto (o instalador pode digitar <b>menu</b> para voltar). ERP fora do ar: avisa e passa para o departamento padrão. O texto procurado fica em {'{produto}'}.
+          </p>
+          <Selecao rotulo="Opção “Adicionar ao orçamento” leva para" value={passo.orcamento ?? ''} onChange={(e) => aoMudar({ ...passo, orcamento: e.target.value || null })}>
+            <option value="">— sem essa opção —</option>
+            {passosDeOrcamento.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.nome || p.id}
               </option>
             ))}
           </Selecao>
-          {erp && !erp.ativo && (
-            <p style={{ fontSize: 12, color: cores.warning, margin: '-6px 0 12px' }}>
-              A integração com o ERP está {erp.configurada ? 'desligada' : 'sem configurar'} (Configurações → Integração ERP). Até ligar, o bot avisa que a consulta está indisponível e chama um atendente.
-            </p>
-          )}
+          {seletorProximo('Opção “Menu” vai para', passo.proximo, (proximo) => aoMudar({ ...passo, proximo }))}
+        </>
+      )}
+
+      {passo.tipo === 'orcamento' && (
+        <>
+          {seletorTabela(passo.tabela, (tabela) => aoMudar({ ...passo, tabela }), 'Preço de referência mostrado nos produtos buscados')}
+          {avisoErpDesligado}
           <p style={{ fontSize: 11, color: cores.textMuted, margin: '-6px 0 12px' }}>
-            O bot responde com código, nome, preço desta tabela e quantidade disponível. Não encontrou: pede outro texto (o instalador pode digitar <b>menu</b> para voltar). ERP fora do ar: avisa e passa para o departamento padrão. O texto procurado fica em {'{produto}'}.
+            O instalador busca produtos, escolhe quantidades, informa o cliente e confirma. O orçamento é gravado no Sankhya na TOP configurada em Integração ERP, com o preço da tabela do parceiro, e o PDF vai pelo WhatsApp. Precisa do parceiro (codParc) no cadastro do número; em modo de teste, só números marcados como testador.
           </p>
-          {seletorProximo('Depois de mostrar o resultado vai para', passo.proximo, (proximo) => aoMudar({ ...passo, proximo }))}
+          {seletorProximo('Depois de enviar o orçamento vai para', passo.proximo, (proximo) => aoMudar({ ...passo, proximo }))}
+        </>
+      )}
+
+      {passo.tipo === 'meus_orcamentos' && (
+        <>
+          <p style={{ fontSize: 11, color: cores.textMuted, margin: '0 0 12px' }}>
+            Mostra os 5 últimos orçamentos enviados do número, com <b>Reenviar PDF</b> e <b>Quero fechar pedido</b> (passa para o vendedor com o número do orçamento).
+          </p>
+          {seletorProximo('Depois vai para', passo.proximo, (proximo) => aoMudar({ ...passo, proximo }))}
         </>
       )}
 

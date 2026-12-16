@@ -94,9 +94,17 @@ export function validarDefinicao(valor: unknown, departamentos: number[], tabela
         if (vazio(p.tabela)) problemas.push(`${rotulo}: escolha a tabela de preço.`);
         else if (tabelas && !tabelas.includes(p.tabela)) problemas.push(`${rotulo}: a tabela de preço "${p.tabela}" não existe na integração com o ERP.`);
         destino(rotulo, p.proximo);
-        if (!vazio(p.orcamento) && (ids.get(p.orcamento!)?.tipo as string | undefined) !== 'orcamento') {
+        if (!vazio(p.orcamento) && ids.get(p.orcamento!)?.tipo !== 'orcamento') {
           problemas.push(`${rotulo}: "Adicionar ao orçamento" precisa levar a um passo de orçamento.`);
         }
+        break;
+      case 'orcamento':
+        if (vazio(p.tabela)) problemas.push(`${rotulo}: escolha a tabela de preço.`);
+        else if (tabelas && !tabelas.includes(p.tabela)) problemas.push(`${rotulo}: a tabela de preço "${p.tabela}" não existe na integração com o ERP.`);
+        destino(rotulo, p.proximo);
+        break;
+      case 'meus_orcamentos':
+        destino(rotulo, p.proximo);
         break;
     }
   }
@@ -119,6 +127,8 @@ export function proximosDe(p: Passo): (string | null)[] {
   switch (p.tipo) {
     case 'mensagem':
     case 'pergunta':
+    case 'orcamento':
+    case 'meus_orcamentos':
       return [p.proximo];
     case 'consulta_produto':
       return p.orcamento ? [p.proximo, p.orcamento] : [p.proximo];

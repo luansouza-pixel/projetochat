@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { api } from '../../../lib/cliente';
 import type { ProdutoErp, TabelaPreco } from '../../../lib/erp/tipos';
 import { montarResultadoConsulta } from '../../../lib/fluxo/consulta';
-import { avancar, continuarAposConsulta, type AcaoFluxo, type ResultadoConsultaFluxo, type ResultadoFluxo } from '../../../lib/fluxo/motor';
+import { avancar, continuarAposConsulta, continuarAposOrcamento, type AcaoFluxo, type FimOrcamento, type ResultadoConsultaFluxo, type ResultadoFluxo } from '../../../lib/fluxo/motor';
 import type { Definicao, EstadoFluxo } from '../../../lib/fluxo/tipos';
 import { Botao, useUi } from '../../ui';
 import type { Departamento } from './ConfigFluxo';
@@ -23,8 +23,14 @@ async function consultar(busca: string, tabela: string): Promise<{ resultado: Re
   }
 }
 
-function descreverAcao(acao: Exclude<AcaoFluxo, { tipo: 'consultar' }>, variaveis: Record<string, string>, departamentos: Departamento[]): string {
+/** Passo de orçamento no servidor, em modo simulação (nada é gravado) */
+async function orcamentoSimulado(corpo: { passo: unknown; texto?: string; variaveis: Record<string, string>; subestado: unknown }) {
+  return api<{ saidas: string[]; subestado: unknown; fim: FimOrcamento | null }>('/api/fluxos/orcamento-simulado', { corpo });
+}
+
+function descreverAcao(acao: Exclude<AcaoFluxo, { tipo: 'consultar' | 'orcamento' }>, variaveis: Record<string, string>, departamentos: Departamento[]): string {
   if (acao.tipo === 'encerrar') return '→ Conversa encerrada.';
+  if (acao.nota) return `→ Transferida para o vendedor. Nota: ${acao.nota}`;
   const d = acao.destino;
   const para =
     d.tipo === 'vendedor'
@@ -75,7 +81,21 @@ export function Simulador({ fluxoId, definicao, departamentos }: Props) {
         r = continuarAposConsulta(definicao, r.estado, resultado, ctx);
       }
       novas.push(...r.saidas.map(balao));
-      const fim = r.acao && r.acao.tipo !== 'consultar' ? r.acao : null;
+      // Passos de orçamento: conduzidos no servidor em modo simulação
+      for (let voltas = 0; r.acao?.tipo === 'orcamento' && voltas < 5; voltas++) {
+        const acao = r.acao;
+        const passo = definicao.passos.find((x) => x.id === acao.passo);
+        const o = await orcamentoSimulado({ passo, texto: acao.texto, variaveis: r.estado.variaveis, subestado: r.estado.orcamento });
+        novas.push(...o.saidas.map(balao));
+        if (acao.texto === undefined) delete r.estado.variaveis.produtoEscolhido;
+        if (!o.fim) {
+          r = { estado: { ...r.estado, orcamento: o.subestado }, saidas: [] };
+          break;
+        }
+        r = continuarAposOrcamento(definicao, r.estado, o.fim, ctx);
+        novas.push(...r.saidas.map(balao));
+      }
+      const fim = r.acao && r.acao.tipo !== 'consultar' && r.acao.tipo !== 'orcamento' ? r.acao : null;
       if (fim) {
         novas.push({ de: 'sistema', texto: descreverAcao(fim, r.estado.variaveis, departamentos) });
         novas.push({ de: 'sistema', texto: 'Fim da simulação. Envie outra mensagem para recomeçar.' });

@@ -126,3 +126,36 @@ describe('validarDefinicao', () => {
     expect(problemas(d)).toContain('"Estranho": tipo de passo desconhecido.');
   });
 });
+
+describe('passos de orçamento (Plano 5)', () => {
+  const def = (orc: Record<string, unknown> = {}): Definicao => ({
+    inicio: 'menu',
+    passos: [
+      {
+        id: 'menu',
+        nome: 'Menu',
+        tipo: 'menu',
+        texto: 'Como posso ajudar?',
+        opcoes: [
+          { id: 'o1', rotulo: 'Fazer orçamento', proximo: 'orc' },
+          { id: 'o2', rotulo: 'Meus orçamentos', proximo: 'meus' },
+        ],
+      },
+      { id: 'orc', nome: 'Orçamento', tipo: 'orcamento', tabela: 'PSD', proximo: 'fim', ...orc } as Passo,
+      { id: 'meus', nome: 'Meus orçamentos', tipo: 'meus_orcamentos', proximo: 'fim' },
+      { id: 'fim', nome: 'Fim', tipo: 'encerrar', texto: 'Obrigado!' },
+    ],
+  });
+
+  it('orçamento e meus orçamentos são publicáveis', () => {
+    expect(validarDefinicao(def(), [], ['PSD']).problemas).toEqual([]);
+  });
+
+  it('tabela de preço que não existe na integração impede a publicação', () => {
+    expect(validarDefinicao(def({ tabela: 'XYZ' }), [], ['PSD']).problemas).toContain('"Orçamento": a tabela de preço "XYZ" não existe na integração com o ERP.');
+  });
+
+  it('sem próximo passo', () => {
+    expect(validarDefinicao(def({ proximo: null }), [], ['PSD']).problemas).toContain('"Orçamento": escolha o próximo passo.');
+  });
+});

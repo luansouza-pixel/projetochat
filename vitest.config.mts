@@ -11,5 +11,7 @@ export default defineConfig({
     include: comBanco ? ['tests/**/*.banco.test.ts'] : ['tests/**/*.test.ts'],
     exclude: comBanco ? [] : ['tests/**/*.banco.test.ts'],
     fileParallelism: !comBanco,
+    // Testes de banco limpam e recriam a empresa a cada caso (TRUNCATE em cascata): mais lentos que os unitários
+    testTimeout: comBanco ? 20000 : 5000,
   },
 });

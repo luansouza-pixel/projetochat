@@ -24,16 +24,25 @@ describe('edição do fluxo', () => {
   });
 
   it('referências: quem aponta para o passo', () => {
-    expect(referenciasPara(modeloInstalador(), 'menu')).toEqual(['Horário (segunda a sexta)', 'Horário (sábado)', 'Lojas e horário']);
-    expect(referenciasPara(modeloInstalador(), 'itens')).toEqual(['Menu principal']);
+    expect(referenciasPara(modeloInstalador(), 'menu')).toEqual([
+      'Horário (segunda a sexta)',
+      'Horário (sábado)',
+      'Consultar produto',
+      'Fazer orçamento',
+      'Meus orçamentos',
+      'Lojas e horário',
+    ]);
+    expect(referenciasPara(modeloInstalador(), 'orcamento')).toEqual(['Menu principal', 'Consultar produto']);
   });
 
   it('remover passo limpa as referências e a publicação passa a acusar', () => {
-    const def = removerPasso(modeloInstalador(), 'itens');
-    expect(def.passos.some((p) => p.id === 'itens')).toBe(false);
+    const def = removerPasso(modeloInstalador(), 'orcamento');
+    expect(def.passos.some((p) => p.id === 'orcamento')).toBe(false);
     const menu = def.passos.find((p) => p.id === 'menu') as PassoMenu;
-    expect(menu.opcoes[0].proximo).toBeNull();
-    expect(validarDefinicao(def, [1]).problemas).toEqual(['"Menu principal": a opção 1 — escolha o próximo passo.']);
+    expect(menu.opcoes[1].proximo).toBeNull();
+    // a consulta perde a opção "Adicionar ao orçamento" (continua publicável sem ela)
+    expect(def.passos.find((p) => p.id === 'consulta')).toMatchObject({ orcamento: null });
+    expect(validarDefinicao(def, [1]).problemas).toEqual(['"Menu principal": a opção 2 — escolha o próximo passo.']);
   });
 
   it('remover o passo inicial deixa o fluxo sem início', () => {
@@ -84,5 +93,17 @@ describe('aviso de alterações não salvas', () => {
     expect(confirmar).toHaveBeenCalledWith('Há alterações não salvas.');
     desfazer();
     expect(podeSair(() => false)).toBe(true);
+  });
+});
+
+describe('modelo padrão do fluxo', () => {
+  it('é publicável e leva o "Fazer orçamento" e o "Meus orçamentos" aos passos de orçamento', () => {
+    const def = modeloInstalador();
+    expect(validarDefinicao(def, [], ['PSD', 'PSCF30', 'PSCF50']).problemas).toEqual([]);
+    const menu = def.passos.find((p) => p.id === 'menu') as PassoMenu;
+    const destino = (rotulo: string) => def.passos.find((p) => p.id === menu.opcoes.find((o) => o.rotulo === rotulo)?.proximo)?.tipo;
+    expect(destino('Consultar produto')).toBe('consulta_produto');
+    expect(destino('Fazer orçamento')).toBe('orcamento');
+    expect(destino('Meus orçamentos')).toBe('meus_orcamentos');
   });
 });

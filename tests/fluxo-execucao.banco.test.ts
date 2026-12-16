@@ -91,16 +91,22 @@ test('primeira mensagem: boas-vindas e menu, nessa ordem, e a conversa continua 
   const saidas = await saidasBot();
   expect(saidas).toHaveLength(2);
   expect(saidas[0]).toBe(BOAS_VINDAS);
-  expect(saidas[1]).toMatch(/^Como posso ajudar\?\n\n1 - Fazer orçamento/);
+  expect(saidas[1]).toMatch(/^Como posso ajudar\?\n\n1 - Consultar produto\n2 - Fazer orçamento/);
   const c = await conversa();
   expect(c.status).toBe('BOT');
   expect(c.fluxoEstado).toMatchObject({ passo: 'menu', versao: 2, erros: 0 });
 });
 
-test('orçamento: pergunta os itens e transfere ao vendedor do cadastro com o resumo das respostas', async () => {
-  const { receber, vendedor, departamentoId } = await cenario();
+test('pergunta e transferência ao vendedor do cadastro com o resumo das respostas', async () => {
+  const definicao: Definicao = {
+    inicio: 'itens',
+    passos: [
+      { id: 'itens', nome: 'Itens', tipo: 'pergunta', texto: 'Quais produtos e quantidades?', variavel: 'itens', proximo: 'vendedor' },
+      { id: 'vendedor', nome: 'Vendedor', tipo: 'transferir', texto: 'Obrigado!', destino: { tipo: 'vendedor' } },
+    ],
+  };
+  const { receber, vendedor, departamentoId } = await cenario({ definicao });
   await receber('oi');
-  await receber('1');
   expect((await saidasBot()).at(-1)).toBe('Quais produtos e quantidades?');
   await receber('cabo 10m');
   expect(await conversa()).toMatchObject({ status: 'FILA', operadorId: vendedor!.id, departamentoId });
@@ -112,7 +118,7 @@ test('sem vendedor no cadastro, ou com o vendedor desativado, vai para o departa
     await limparBanco();
     const { receber, departamentoId } = await cenario({ vendedor });
     await receber('oi');
-    await receber('2');
+    await receber('4'); // Falar com vendedor
     expect(await conversa()).toMatchObject({ status: 'FILA', operadorId: null, departamentoId });
     expect(await notas()).toContain('Transferido pelo fluxo.');
   }
