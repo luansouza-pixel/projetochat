@@ -94,7 +94,7 @@ test('encontrou: responde com o preço da tabela do passo e o disponível, e seg
   await receber('1001');
   expect(await saidasBot()).toEqual([
     'Digite o código ou nome:',
-    'Encontrei este produto:\n\n*1001 - CABO 2,5MM*\nPreço (PSCF 30%): R$ 132,93 / RL\nDisponível: 35 RL',
+    'Encontrei este produto:\n\n*1001 - CABO 2,5MM*\nPreço de referência (PSCF 30%): R$ 132,93 / RL\nDisponível: 35 RL',
     'Obrigado!',
   ]);
   expect((await conversa()).status).toBe('FINALIZADO');
