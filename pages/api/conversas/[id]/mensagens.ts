@@ -92,7 +92,10 @@ export default rota({
       if (temArquivo) {
         const arquivo = await arquivoParaEnviar(ctx, corpo.arquivoId);
         const legenda = texto(corpo.texto, { max: 1024, nome: 'Legenda' });
-        conteudo = { tipo: 'midia', midia: tipoWhatsApp(arquivo.mime), arquivoId: arquivo.id, ...(legenda ? { legenda } : {}) };
+        const midia = tipoWhatsApp(arquivo.mime, arquivo.tamanho);
+        // O WhatsApp não mostra legenda em áudio: recusar em vez de perder o texto sem avisar
+        if (midia === 'audio' && legenda) throw new ErroHttp(400, 'Áudio não leva legenda.');
+        conteudo = { tipo: 'midia', midia, arquivoId: arquivo.id, ...(legenda ? { legenda } : {}) };
       } else if (temLocal) {
         conteudo = { tipo: 'localizacao', localizacao: validarLocalizacao(corpo.localizacao) };
       } else {

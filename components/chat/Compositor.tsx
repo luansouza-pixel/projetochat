@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { ACEITOS, enviarArquivo, formatarTamanho, LIMITE_UPLOAD_CLIENTE, MSG_ARQUIVO_GRANDE, type ArquivoResumo } from '../../lib/arquivosCliente';
+import { acaoDoEnvio, ACEITOS, enviarArquivo, formatarTamanho, LIMITE_UPLOAD_CLIENTE, MSG_ARQUIVO_GRANDE, type ArquivoResumo } from '../../lib/arquivosCliente';
 import type { Localizacao } from '../../lib/whatsapp/tipos';
 import { Icones } from '../Icones';
 import { useUi } from '../ui';
@@ -130,14 +130,22 @@ export function Compositor({
     }
   };
 
+  // Ao entrar em nota interna o anexo pendente é descartado (a nota nunca vai ao cliente como legenda)
+  const [somenteTextoAntes, setSomenteTextoAntes] = useState(somenteTexto);
+  if (somenteTexto !== somenteTextoAntes) {
+    setSomenteTextoAntes(somenteTexto);
+    if (somenteTexto && pendente) setPendente(null);
+  }
+
   const enviar = () => {
-    if (pendente) {
+    const acao = acaoDoEnvio({ pendente: pendente && { name: pendente.arquivo.name, type: pendente.arquivo.type }, somenteTexto, texto });
+    if (acao.tipo === 'arquivo' && pendente) {
       const { arquivo } = pendente;
-      return executar(async () => aoEnviarArquivo(await enviarArquivo(arquivo, arquivo.name || 'imagem.png'), texto.trim() || undefined));
+      return executar(async () => aoEnviarArquivo(await enviarArquivo(arquivo, arquivo.name || 'imagem.png'), acao.legenda));
     }
-    const conteudo = texto.trim();
-    if (conteudo) executar(() => aoEnviarTexto(conteudo));
+    if (acao.tipo === 'texto') executar(() => aoEnviarTexto(acao.texto));
   };
+  const pendenteAudio = !!pendente?.arquivo.type.startsWith('audio/');
 
   return (
     <div ref={raiz} style={{ display: 'flex', flexDirection: 'column', gap: 8, outline: arrastando ? `2px dashed ${cor}` : 'none', outlineOffset: 4, borderRadius: 12 }}>
@@ -152,7 +160,7 @@ export function Compositor({
           <div style={{ flex: 1, minWidth: 0 }}>
             <div style={{ color: cores.textMain, fontWeight: 600, fontSize: 13, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{pendente.arquivo.name || 'Imagem colada'}</div>
             <div style={{ color: cores.textMuted, fontSize: 12 }}>
-              {formatarTamanho(pendente.arquivo.size)} • o texto digitado vai como legenda
+              {formatarTamanho(pendente.arquivo.size)} • {pendenteAudio ? 'áudio não leva legenda' : 'o texto digitado vai como legenda'}
             </div>
           </div>
           <button type="button" onClick={() => setPendente(null)} disabled={enviando} style={{ background: 'none', border: `1px solid ${cores.border}`, borderRadius: 8, padding: '6px 10px', color: cores.textMain, cursor: 'pointer', fontSize: 13 }}>
@@ -206,8 +214,8 @@ export function Compositor({
                   escolher(arquivo);
                 }
               }}
-              disabled={desativado}
-              placeholder={pendente ? 'Legenda (opcional)...' : placeholder}
+              disabled={desativado || pendenteAudio}
+              placeholder={pendente ? (pendenteAudio ? 'Áudio não leva legenda' : 'Legenda (opcional)...') : placeholder}
               style={{ flex: 1, minWidth: 0, padding: '12px 16px', borderRadius: 24, border: `1px solid ${cores.border}`, fontSize: 14, outline: 'none', backgroundColor: cores.bgHover, color: cores.textMain, ...estiloCampo }}
             />
             <button

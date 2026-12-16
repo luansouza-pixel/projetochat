@@ -146,3 +146,14 @@ describe('enviar arquivo e localização', () => {
     expect(ultima).not.toHaveProperty('conteudo');
   });
 });
+
+test('áudio para o cliente não aceita legenda (o WhatsApp não mostra)', async () => {
+  process.env.PASTA_ARQUIVOS = mkdtempSync(path.join(tmpdir(), 'arquivos-'));
+  const { token, id, empresaId, usuarioId } = await cenario({ acesso: 'ativado', status: 'ATIVO' });
+  const a = await salvarArquivo({ empresaId, dados: Buffer.from('OggS..'), nome: 'voz.ogg', mime: 'audio/ogg', enviadoPorId: usuarioId });
+  const r = await chamarRota(handlerMensagens, { metodo: 'POST', query: { id }, corpo: { arquivoId: a.id, texto: 'ouça' }, token });
+  expect(r.status).toBe(400);
+  expect((r.corpo as { erro: string }).erro).toBe('Áudio não leva legenda.');
+  const semLegenda = await chamarRota(handlerMensagens, { metodo: 'POST', query: { id }, corpo: { arquivoId: a.id }, token });
+  expect(semLegenda.status).toBe(201);
+});

@@ -1,5 +1,5 @@
 import type { Arquivo } from '@prisma/client';
-import { empresaDa, ErroHttp } from '../api';
+import { empresaDa, ErroHttp, pode } from '../api';
 import type { Contexto } from '../auth';
 import { whereVisivel } from '../conversas';
 import { prisma } from '../prisma';
@@ -56,6 +56,8 @@ export async function arquivoVisivel(ctx: Contexto, id: number): Promise<Arquivo
   const eu = ctx.usuario.id;
 
   if (mensagens.length) {
+    // Arquivo de conversa com cliente: só para quem pode ver atendimentos (não basta o chat interno)
+    if (!pode(ctx, 'atendimento.ver')) throw naoEncontrado;
     const visivel = await prisma.conversa.findFirst({
       where: { AND: [{ id: mensagens[0].conversaId }, await whereVisivel(ctx)] },
       select: { id: true },

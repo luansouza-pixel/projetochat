@@ -7,12 +7,16 @@ const MAX_TEXTO = 200;
 const valida = (latitude: number, longitude: number) =>
   Number.isFinite(latitude) && Number.isFinite(longitude) && Math.abs(latitude) <= 90 && Math.abs(longitude) <= 180;
 
-/** "-23.5505, -46.6333" (vírgula ou ponto-e-vírgula) → coordenadas; null se não for isso */
+/**
+ * "-23.5505, -46.6333" → coordenadas; null se não for um par. Separador: ponto-e-vírgula, vírgula seguida de
+ * espaço, ou vírgula entre números com ponto decimal. "-23,5" é um número com vírgula decimal, não um par.
+ */
 export function lerCoordenadas(texto: string): { latitude: number; longitude: number } | null {
-  const m = /^\s*(-?\d{1,3}(?:\.\d+)?)\s*[,;]\s*(-?\d{1,3}(?:\.\d+)?)\s*$/.exec(texto ?? '');
+  const m = /^\s*(-?\d{1,3}(?:\.\d+)?)\s*(;|,\s|,)\s*(-?\d{1,3}(?:\.\d+)?)\s*$/.exec(texto ?? '');
   if (!m) return null;
+  if (m[2] === ',' && !(m[1].includes('.') && m[3].includes('.'))) return null;
   const latitude = Number(m[1]);
-  const longitude = Number(m[2]);
+  const longitude = Number(m[3]);
   return valida(latitude, longitude) ? { latitude, longitude } : null;
 }
 

@@ -66,3 +66,23 @@ test('detectarCategoriaPorMime (exibição no chat interno)', () => {
   expect(detectarCategoriaPorMime('audio/ogg')).toBe('audio');
   expect(detectarCategoriaPorMime('application/pdf')).toBe('documento');
 });
+
+describe('correções da revisão final', () => {
+  test('ftyp de foto (HEIC/AVIF) e QuickTime não viram vídeo mp4', () => {
+    const ftyp = (marca: string) => b([0, 0, 0, 0x18], 'ftyp' + marca, [0, 0]);
+    expect(detectarTipo(ftyp('heic'), 'foto.heic')).toBeNull();
+    expect(detectarTipo(ftyp('mif1'), 'foto.heic')).toBeNull();
+    expect(detectarTipo(ftyp('avif'), 'foto.avif')).toBeNull();
+    expect(detectarTipo(ftyp('qt  '), 'v.mov')).toBeNull();
+    for (const marca of ['isom', 'iso2', 'mp41', 'mp42', 'avc1', 'M4V ', 'dash']) {
+      expect(detectarTipo(ftyp(marca), 'v.mp4')?.mime).toBe('video/mp4');
+    }
+  });
+
+  test('imagem acima de 5 MB vai como documento (limite de imagem do WhatsApp)', () => {
+    expect(tipoWhatsApp('image/jpeg', 5 * 1024 * 1024)).toBe('imagem');
+    expect(tipoWhatsApp('image/jpeg', 5 * 1024 * 1024 + 1)).toBe('documento');
+    expect(tipoWhatsApp('image/png', 7 * 1024 * 1024)).toBe('documento');
+    expect(tipoWhatsApp('video/mp4', 15 * 1024 * 1024)).toBe('video');
+  });
+});

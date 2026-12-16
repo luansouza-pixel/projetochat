@@ -39,8 +39,13 @@ const URL_MIDIA_360 = `${BASE_360}/media`;
 const TIPO_CLOUD = { imagem: 'image', video: 'video', audio: 'audio', documento: 'document' } as const;
 const TIMEOUT_MS = 15000;
 
+/** Tempo para subir um arquivo à 360dialog: 60 s + 1 s por 100 KB (16 MB ≈ 4 min), para conexões lentas de escritório */
+export function tempoLimiteUpload(bytes: number): number {
+  return 60000 + Math.ceil(bytes / (100 * 1024)) * 1000;
+}
+
 /** Corpo de /messages. Mídia precisa do id devolvido por /media. */
-export function montarCorpo(para: string, conteudo: ConteudoSaida, idMidia?: string, nomeArquivo?: string): object {
+export function montarCorpo(para: string, conteudo: ConteudoSaida, idMidia?: string, nomeArquivo?: string, mime?: string): object {
   const base = { messaging_product: 'whatsapp', recipient_type: 'individual', to: para };
   if (conteudo.tipo === 'texto') return { ...base, type: 'text', text: { body: conteudo.texto, preview_url: false } };
   if (conteudo.tipo === 'localizacao') {
@@ -52,10 +57,10 @@ export function montarCorpo(para: string, conteudo: ConteudoSaida, idMidia?: str
     };
   }
   const tipo = TIPO_CLOUD[conteudo.midia];
-  // Áudio não aceita legenda; ogg/opus vai como mensagem de voz
+  // Áudio não aceita legenda; só ogg/opus vai como mensagem de voz
   const dados =
     conteudo.midia === 'audio'
-      ? { id: idMidia, voice: true }
+      ? { id: idMidia, ...(mime === 'audio/ogg' ? { voice: true } : {}) }
       : {
           id: idMidia,
           ...(conteudo.legenda ? { caption: conteudo.legenda } : {}),
@@ -67,10 +72,10 @@ export function montarCorpo(para: string, conteudo: ConteudoSaida, idMidia?: str
 type Resposta360 = { messages?: { id?: string }[]; id?: string; url?: string; mime_type?: string; error?: { message?: string }; meta?: { developer_message?: string } };
 
 /** Chamada à 360dialog com as mesmas regras de erro do envio (4xx definitivo, exceto 429) */
-async function chamar360(fetchImpl: typeof fetch, url: string, init: RequestInit, acao: string): Promise<Resposta360> {
+async function chamar360(fetchImpl: typeof fetch, url: string, init: RequestInit, acao: string, tempoMs = TIMEOUT_MS): Promise<Resposta360> {
   let resposta: Response;
   try {
-    resposta = await fetchImpl(url, { ...init, signal: AbortSignal.timeout(TIMEOUT_MS) });
+    resposta = await fetchImpl(url, { ...init, signal: AbortSignal.timeout(tempoMs) });
   } catch (erro) {
     throw new ErroEnvio(`Falha de conexão com a 360dialog: ${(erro as Error).message}`, 0, false);
   }
@@ -94,14 +99,14 @@ export function criarProvedor360(apiKey: string, fetchImpl: typeof fetch = fetch
         form.append('messaging_product', 'whatsapp');
         form.append('type', anexo.mime);
         form.append('file', new Blob([new Uint8Array(anexo.dados)], { type: anexo.mime }), anexo.nome);
-        const subida = await chamar360(fetchImpl, URL_MIDIA_360, { method: 'POST', headers: cabecalho, body: form }, 'o arquivo');
+        const subida = await chamar360(fetchImpl, URL_MIDIA_360, { method: 'POST', headers: cabecalho, body: form }, 'o arquivo', tempoLimiteUpload(anexo.dados.length));
         idMidia = subida.id;
         if (!idMidia) throw new ErroEnvio('360dialog não devolveu o ID do arquivo', 200, false);
       }
       const dados = await chamar360(
         fetchImpl,
         URL_360,
-        { method: 'POST', headers: { ...cabecalho, 'Content-Type': 'application/json' }, body: JSON.stringify(montarCorpo(para, conteudo, idMidia, anexo?.nome)) },
+        { method: 'POST', headers: { ...cabecalho, 'Content-Type': 'application/json' }, body: JSON.stringify(montarCorpo(para, conteudo, idMidia, anexo?.nome, anexo?.mime)) },
         'o envio',
       );
       const wamid = dados.messages?.[0]?.id;

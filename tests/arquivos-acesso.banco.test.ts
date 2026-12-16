@@ -125,3 +125,16 @@ describe('arquivoVisivel', () => {
     expect(await status(arquivoVisivel(terceiro, a.id))).toBe(404);
   });
 });
+
+describe('correção da revisão final — acesso', () => {
+  test('quem só usa o chat interno não abre arquivo de conversa com cliente (nem na fila)', async () => {
+    const { empresaId, canalId } = await criarEmpresaTeste();
+    const contato = await prisma.contato.create({ data: { empresaId, nome: 'João', telefone: '5511988887777' } });
+    const conversa = await prisma.conversa.create({ data: { empresaId, canalId, contatoId: contato.id, protocolo: 'P-FILA', status: 'FILA' } });
+    const a = await salvarArquivo({ empresaId, dados: png, nome: 'doc.png', mime: 'image/png' });
+    await prisma.mensagem.create({ data: { conversaId: conversa.id, direcao: 'ENTRADA', origem: 'CONTATO', tipo: 'imagem', texto: '[imagem]', arquivoId: a.id } });
+    const soInterno = await usuario(empresaId);
+    soInterno.permissoes = new Set<Permissao>(['interno.usar']);
+    expect(await status(arquivoVisivel(soInterno, a.id))).toBe(404);
+  });
+});

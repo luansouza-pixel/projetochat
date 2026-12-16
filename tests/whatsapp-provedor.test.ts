@@ -1,7 +1,7 @@
 import { randomBytes } from 'crypto';
 import { describe, expect, test } from 'vitest';
 import { cifrar } from '../lib/cripto';
-import { conteudoBaileys, criarProvedor360, ErroEnvio, montarCorpo, provedorDoCanal, registrarWebhook360, type AnexoSaida } from '../lib/whatsapp/provedor';
+import { conteudoBaileys, criarProvedor360, ErroEnvio, montarCorpo, provedorDoCanal, registrarWebhook360, tempoLimiteUpload, type AnexoSaida } from '../lib/whatsapp/provedor';
 
 process.env.CHAVE_MESTRA = randomBytes(32).toString('base64');
 
@@ -206,5 +206,19 @@ describe('conteudoBaileys (QR Code)', () => {
 
   test('mídia sem anexo é erro definitivo', () => {
     expect(() => conteudoBaileys({ tipo: 'midia', midia: 'imagem', arquivoId: 1 })).toThrow('Arquivo não encontrado.');
+  });
+});
+
+describe('correções da revisão final — provedores', () => {
+  test('mp3 anexado não vai como mensagem de voz', async () => {
+    const mp3: AnexoSaida = { dados: Buffer.from('ID3...'), mime: 'audio/mpeg', nome: 'musica.mp3' };
+    const { fn, chamadas } = fetchSequencia(() => json(200, { id: 'A2' }), () => json(200, { messages: [{ id: 'w3' }] }));
+    await criarProvedor360('K', fn).enviar('55', { tipo: 'midia', midia: 'audio', arquivoId: 1 }, mp3);
+    expect(JSON.parse(String(chamadas[1].init.body)).audio).toEqual({ id: 'A2' });
+  });
+
+  test('upload de mídia tem tempo maior que o envio de texto, proporcional ao tamanho', () => {
+    expect(tempoLimiteUpload(0)).toBeGreaterThanOrEqual(60000);
+    expect(tempoLimiteUpload(16 * 1024 * 1024)).toBeGreaterThanOrEqual(120000);
   });
 });

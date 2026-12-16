@@ -14,13 +14,13 @@ export function ModalLocalizacao({ aoFechar, aoEnviar }: { aoFechar: () => void;
   const [ocupado, setOcupado] = useState(false);
   const seguro = typeof window !== 'undefined' && window.isSecureContext && !!navigator.geolocation;
 
-  // Colar "lat, long" em qualquer dos dois campos preenche os dois
-  const aoDigitar = (valor: string, definir: (v: string) => void) => {
-    const par = lerCoordenadas(valor);
-    if (par) {
-      setLatitude(String(par.latitude));
-      setLongitude(String(par.longitude));
-    } else definir(valor);
+  // Colar "lat, long" em qualquer dos dois campos preenche os dois (digitar não divide: "-23,5" é vírgula decimal)
+  const aoColar = (e: React.ClipboardEvent<HTMLInputElement>) => {
+    const par = lerCoordenadas(e.clipboardData.getData('text'));
+    if (!par) return;
+    e.preventDefault();
+    setLatitude(String(par.latitude));
+    setLongitude(String(par.longitude));
   };
 
   const usarAtual = () => {
@@ -69,8 +69,8 @@ export function ModalLocalizacao({ aoFechar, aoEnviar }: { aoFechar: () => void;
         </Botao>
         {!seguro && <span style={{ fontSize: 12, color: cores.textMuted }}>Usar a localização atual exige HTTPS. Digite ou cole as coordenadas.</span>}
         <div style={{ display: 'flex', gap: 10 }}>
-          <Campo rotulo="Latitude" value={latitude} onChange={(e) => aoDigitar(e.target.value, setLatitude)} placeholder="-23.5505" inputMode="decimal" />
-          <Campo rotulo="Longitude" value={longitude} onChange={(e) => aoDigitar(e.target.value, setLongitude)} placeholder="-46.6333" inputMode="decimal" />
+          <Campo rotulo="Latitude" value={latitude} onChange={(e) => setLatitude(e.target.value)} onPaste={aoColar} placeholder="-23.5505" inputMode="decimal" />
+          <Campo rotulo="Longitude" value={longitude} onChange={(e) => setLongitude(e.target.value)} onPaste={aoColar} placeholder="-46.6333" inputMode="decimal" />
         </div>
         <span style={{ fontSize: 12, color: cores.textMuted }}>Dica: cole “-23.5505, -46.6333” (copiado do Google Maps) em qualquer um dos campos.</span>
         <Campo rotulo="Nome (opcional)" value={nome} onChange={(e) => setNome(e.target.value)} placeholder="Ex.: Obra Residencial Silva" maxLength={200} />

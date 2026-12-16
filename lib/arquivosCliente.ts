@@ -31,3 +31,18 @@ export function formatarTamanho(bytes: number): string {
 }
 
 export const urlArquivo = (id: number) => `/api/arquivos/${id}`;
+
+export type AcaoEnvio = { tipo: 'nada' } | { tipo: 'texto'; texto: string } | { tipo: 'arquivo'; legenda?: string };
+
+/**
+ * O que o botão Enviar do compositor faz. Em nota interna (somenteTexto) um anexo pendente nunca sai:
+ * a nota não pode virar legenda de um arquivo enviado ao cliente. Áudio não leva legenda.
+ */
+export function acaoDoEnvio(d: { pendente: { name: string; type: string } | null; somenteTexto: boolean; texto: string }): AcaoEnvio {
+  const texto = d.texto.trim();
+  if (d.pendente && !d.somenteTexto) {
+    if (d.pendente.type.startsWith('audio/') || !texto) return { tipo: 'arquivo' };
+    return { tipo: 'arquivo', legenda: texto };
+  }
+  return texto ? { tipo: 'texto', texto } : { tipo: 'nada' };
+}

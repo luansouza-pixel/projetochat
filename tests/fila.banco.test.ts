@@ -1,10 +1,10 @@
-import { beforeEach, describe, expect, test } from 'vitest';
+import { beforeEach, describe, expect, test, vi } from 'vitest';
 import { MSG_AGUARDANDO_CODIGO, MSG_SEM_CADASTRO } from '../lib/acesso/verificar';
 import { prisma } from '../lib/prisma';
 import { enfileirar, MSG_ANTERIOR_A_INTEGRACAO, MSG_FORA_DA_JANELA, opcoesFila, processarFila } from '../lib/whatsapp/fila';
 import { ErroEnvio, type AnexoSaida, type ProvedorWhatsApp } from '../lib/whatsapp/provedor';
 import { caminhoAbsoluto, salvarArquivo } from '../lib/arquivos/armazenamento';
-import { mkdtempSync, rmSync } from 'fs';
+import { mkdirSync, mkdtempSync, rmSync } from 'fs';
 import { tmpdir } from 'os';
 import path from 'path';
 import { textoDaSaida, type ConteudoSaida } from '../lib/whatsapp/tipos';
@@ -313,4 +313,23 @@ describe('mídia e localização na fila', () => {
     await processarFila(agora, provedorPara);
     expect(envios[0].conteudo).toEqual({ tipo: 'localizacao', localizacao });
   });
+});
+
+test('arquivo que não dá para ler agora (ex.: travado pelo antivírus) volta para nova tentativa, contando a tentativa', async () => {
+  process.env.PASTA_ARQUIVOS = mkdtempSync(path.join(tmpdir(), 'arquivos-'));
+  const conversa = await conversaCom(1);
+  const arquivo = await salvarArquivo({ empresaId: conversa.empresaId, dados: Buffer.from('%PDF-1.7'), nome: 'a.pdf', mime: 'application/pdf' });
+  const msg = await enfileirar({ conversaId: conversa.id, origem: 'OPERADOR', conteudo: { tipo: 'midia', midia: 'documento', arquivoId: arquivo.id } });
+  // No lugar do arquivo, uma pasta: a leitura falha com erro diferente de 'não existe'
+  rmSync(caminhoAbsoluto(arquivo.caminho));
+  mkdirSync(caminhoAbsoluto(arquivo.caminho));
+  const { envios, provedorPara } = provedorFalso();
+  const erro = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+  await processarFila(agora, provedorPara);
+  erro.mockRestore();
+  expect(envios).toHaveLength(0);
+  const depois = await prisma.mensagem.findUniqueOrThrow({ where: { id: msg.id } });
+  expect(depois.status).toBe('PENDENTE');
+  expect(depois.tentativas).toBe(1);
+  expect(depois.proximaTentativaEm).not.toBeNull();
 });

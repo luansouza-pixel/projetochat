@@ -188,21 +188,23 @@ async function enviarReservada(id: number, agora: Date, provedorPara: (canal: Ca
 
   // Mídia: os bytes saem do disco na hora do envio; sem o arquivo não adianta tentar de novo
   let anexo: AnexoSaida | undefined;
-  if (conteudo.tipo === 'midia') {
-    const arquivo = await prisma.arquivo.findUnique({ where: { id: conteudo.arquivoId } });
-    try {
-      if (!arquivo) throw new ErroArquivoAusente();
-      anexo = { dados: await lerArquivo(arquivo), mime: arquivo.mime, nome: arquivo.nome };
-    } catch (erro) {
-      if (!(erro instanceof ErroArquivoAusente)) throw erro;
-      return finalizar({ status: 'ERRO', erro: MSG_ARQUIVO_AUSENTE, tentativas: mensagem.tentativas + 1 });
-    }
-  }
-
   try {
+    if (conteudo.tipo === 'midia') {
+      const arquivo = await prisma.arquivo.findUnique({ where: { id: conteudo.arquivoId } });
+      if (!arquivo) throw new ErroArquivoAusente();
+      try {
+        anexo = { dados: await lerArquivo(arquivo), mime: arquivo.mime, nome: arquivo.nome };
+      } catch (erro) {
+        if (erro instanceof ErroArquivoAusente) throw erro;
+        // Leitura falhou agora (arquivo travado, disco ocupado...): tenta de novo mais tarde, contando a tentativa
+        console.error('[fila] não foi possível ler o arquivo', conteudo.arquivoId, (erro as Error).message);
+        throw new ErroEnvio('Não foi possível ler o arquivo agora; nova tentativa em breve.', 0, false);
+      }
+    }
     const { wamid } = await provedorPara(conversa.canal).enviar(conversa.contato.telefone, conteudo, anexo);
     return finalizar({ status: 'ENVIADA', externoId: wamid, erro: null });
   } catch (erro) {
+    if (erro instanceof ErroArquivoAusente) return finalizar({ status: 'ERRO', erro: MSG_ARQUIVO_AUSENTE, tentativas: mensagem.tentativas + 1 });
     const texto = (erro as Error).message || 'Falha no envio';
     const tentativas = mensagem.tentativas + 1;
     const definitivo = !(erro instanceof ErroEnvio) || erro.definitivo;

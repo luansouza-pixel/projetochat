@@ -34,6 +34,12 @@ const OLE: Record<string, string> = {
 
 const TEXTO: Record<string, string> = { txt: 'text/plain', csv: 'text/csv' };
 
+/** Marcas (major brand) de vídeo MP4 */
+const MARCAS_MP4 = new Set(['isom', 'iso2', 'iso4', 'iso5', 'iso6', 'mp41', 'mp42', 'avc1', 'M4V ', 'dash', 'MSNV', 'f4v ']);
+
+/** Maior imagem que o WhatsApp aceita como imagem; acima disso vai como documento */
+export const LIMITE_IMAGEM_WHATSAPP = 5 * 1024 * 1024;
+
 function textoSimples(dados: Buffer): boolean {
   if (dados.includes(0)) return false;
   try {
@@ -56,9 +62,11 @@ export function detectarTipo(dados: Buffer, nome: string): Tipo | null {
   if (comeca(dados, 'GIF87a') || comeca(dados, 'GIF89a')) return { mime: 'image/gif', categoria: 'imagem' };
 
   if (comeca(dados, 'ftyp', 4)) {
+    // A mesma caixa 'ftyp' abre MP4, M4A, HEIC/AVIF (fotos do iPhone) e QuickTime: só as marcas de MP4 servem
     const marca = dados.subarray(8, 12).toString('latin1');
     if (marca === 'M4A ' || marca === 'M4B ') return { mime: 'audio/mp4', categoria: 'audio' };
-    return { mime: 'video/mp4', categoria: 'video' };
+    if (MARCAS_MP4.has(marca)) return { mime: 'video/mp4', categoria: 'video' };
+    return null;
   }
   if (comeca(dados, 'OggS')) return { mime: 'audio/ogg', categoria: 'audio' };
   if (comeca(dados, [0x1a, 0x45, 0xdf, 0xa3])) return { mime: 'audio/webm', categoria: 'audio' };
@@ -78,9 +86,9 @@ export function detectarTipo(dados: Buffer, nome: string): Tipo | null {
   return null;
 }
 
-/** Como o arquivo vai pelo WhatsApp: cada tipo aceita poucos formatos; o resto segue como documento. */
-export function tipoWhatsApp(mime: string): CategoriaArquivo {
-  if (mime === 'image/jpeg' || mime === 'image/png') return 'imagem';
+/** Como o arquivo vai pelo WhatsApp: cada tipo aceita poucos formatos (e imagem até 5 MB); o resto segue como documento. */
+export function tipoWhatsApp(mime: string, tamanho = 0): CategoriaArquivo {
+  if (mime === 'image/jpeg' || mime === 'image/png') return tamanho > LIMITE_IMAGEM_WHATSAPP ? 'documento' : 'imagem';
   if (mime === 'video/mp4') return 'video';
   if (['audio/ogg', 'audio/mpeg', 'audio/mp4', 'audio/aac'].includes(mime)) return 'audio';
   return 'documento';

@@ -53,3 +53,16 @@ describe('textos de resumo', () => {
     expect(textoDaEntrada({ ...base, tipo: 'outro' })).toBe('');
   });
 });
+
+describe('vírgula decimal (revisão final)', () => {
+  test('"-23,5" é um número com vírgula, não um par de coordenadas', () => {
+    expect(lerCoordenadas('-23,5')).toBeNull();
+    expect(lerCoordenadas('-23,5505')).toBeNull();
+  });
+  test('pares continuam aceitos: com ponto decimal, com vírgula + espaço, ou ponto-e-vírgula', () => {
+    expect(lerCoordenadas('-23.5505,-46.6333')).toEqual({ latitude: -23.5505, longitude: -46.6333 });
+    expect(lerCoordenadas('-23.5505, -46.6333')).toEqual({ latitude: -23.5505, longitude: -46.6333 });
+    expect(lerCoordenadas('-23, -46')).toEqual({ latitude: -23, longitude: -46 });
+    expect(lerCoordenadas('-23;-46')).toEqual({ latitude: -23, longitude: -46 });
+  });
+});
