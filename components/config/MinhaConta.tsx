@@ -29,7 +29,7 @@ export function MinhaConta() {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
-      <Painel titulo="Perfil da Conta" acao={<Botao variante="perigo" onClick={sair}>Sair</Botao>}>
+      <Painel titulo="Meu perfil" acao={<Botao variante="perigo" onClick={sair}>Sair</Botao>}>
         {linha('Nome', sessao.usuario.nome)}
         {linha('E-mail', sessao.usuario.email)}
         {linha('Perfil', sessao.perfil || '-')}

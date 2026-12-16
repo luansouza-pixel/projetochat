@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import type { Permissao } from '../../lib/permissoes';
+import { gruposVisiveis } from '../../lib/menuConfiguracoes';
 import { podeSair } from '../../lib/saida';
 import { useSessao } from '../Sessao';
 import { useUi } from '../ui';
@@ -14,49 +14,31 @@ import { ConfigPerfis } from './ConfigPerfis';
 import { ConfigUsuarios } from './ConfigUsuarios';
 import { MinhaConta } from './MinhaConta';
 
-type ItemMenu = { id: string; nome: string; permissao?: Permissao; superAdmin?: boolean; tela: React.ComponentType };
-
-const GRUPOS: { label: string; items: ItemMenu[] }[] = [
-  {
-    label: 'CONTA',
-    items: [
-      { id: 'perfil', nome: 'Perfil da Conta', tela: MinhaConta },
-      { id: 'empresas', nome: 'Empresas', superAdmin: true, tela: ConfigEmpresas },
-      { id: 'filiais', nome: 'Filiais', permissao: 'config.empresa', tela: ConfigFiliais },
-    ],
-  },
-  {
-    label: 'ATENDIMENTO',
-    items: [
-      { id: 'numeros', nome: 'Canais de WhatsApp', permissao: 'config.canais', tela: ConfigCanais },
-      { id: 'usuarios', nome: 'Usuários', permissao: 'config.usuarios', tela: ConfigUsuarios },
-      { id: 'perfis', nome: 'Perfis e Permissões', permissao: 'config.perfis', tela: ConfigPerfis },
-      { id: 'departamentos', nome: 'Departamentos', permissao: 'config.departamentos', tela: ConfigDepartamentos },
-      { id: 'autorizados', nome: 'Números autorizados', permissao: 'acesso.autorizados', tela: ConfigAutorizados },
-    ],
-  },
-  {
-    label: 'AUTOMAÇÃO',
-    items: [{ id: 'fluxo', nome: 'Fluxo do Bot', permissao: 'config.fluxos', tela: ConfigFluxo }],
-  },
-  {
-    label: 'INTEGRAÇÕES',
-    items: [{ id: 'erp', nome: 'Integração ERP', permissao: 'integracoes.gerenciar', tela: ConfigErp }],
-  },
-];
+// Grupos e nomes em lib/menuConfiguracoes.ts; aqui só a tela de cada item
+const TELAS: Record<string, React.ComponentType> = {
+  perfil: MinhaConta,
+  empresas: ConfigEmpresas,
+  filiais: ConfigFiliais,
+  usuarios: ConfigUsuarios,
+  perfis: ConfigPerfis,
+  departamentos: ConfigDepartamentos,
+  numeros: ConfigCanais,
+  autorizados: ConfigAutorizados,
+  fluxo: ConfigFluxo,
+  erp: ConfigErp,
+};
 
 export function TelaConfiguracoes() {
   const { cores, isMobile } = useUi();
   const { sessao, pode } = useSessao();
 
-  const visivel = (item: ItemMenu) => (item.superAdmin ? sessao.usuario.superAdmin : !item.permissao || pode(item.permissao));
-  const grupos = GRUPOS.map((g) => ({ ...g, items: g.items.filter(visivel) })).filter((g) => g.items.length);
+  const grupos = gruposVisiveis({ superAdmin: sessao.usuario.superAdmin, pode });
   const todos = grupos.flatMap((g) => g.items);
   const [abaId, setAbaSelecionada] = useState(() => todos.find((i) => i.id === 'filiais' || i.id === 'empresas')?.id || 'perfil');
   // A tela aberta pode ter alterações não salvas (fluxo do bot): pergunta antes de trocar
   const setAbaId = (id: string) => id !== abaId && podeSair() && setAbaSelecionada(id);
   const atual = todos.find((i) => i.id === abaId) || todos[0];
-  const Tela = atual.tela;
+  const Tela = TELAS[atual.id];
 
   return (
     <div style={{ display: 'flex', flexDirection: isMobile ? 'column' : 'row', height: '100%' }}>

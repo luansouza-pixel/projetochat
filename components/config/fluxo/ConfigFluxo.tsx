@@ -203,7 +203,7 @@ export function ConfigFluxo() {
 
   return (
     <Painel
-      titulo="Fluxo do Bot"
+      titulo="Fluxo do bot"
       subtitulo="O que o bot responde no WhatsApp depois que o instalador tem o acesso liberado."
       acao={
         <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
