@@ -332,3 +332,82 @@ describe('situacaoParceiroSankhya', () => {
     expect(chamadas.length).toBeGreaterThan(feitas);
   });
 });
+
+// ---- Task 6: inclusão do orçamento no Sankhya ----
+
+describe('incluirNotaOrcamento', () => {
+  const LOGIN_OK = { json: { access_token: 'AT1', expires_in: 300 } };
+  const dados = {
+    codParc: 77,
+    codEmp: 1,
+    codVend: 55,
+    top: 999,
+    tipoNegociacao: 12,
+    natureza: 1010100,
+    centroResultado: null,
+    observacao: 'FutureChat #8 - Orçamento pelo WhatsApp',
+    itens: [
+      { codProd: 10234, quantidade: 10, unidade: 'RL' },
+      { codProd: 555, quantidade: 2.5, unidade: null },
+    ],
+  };
+  type Valor = { $?: string };
+  type CorpoNota = { requestBody?: { nota?: { cabecalho?: Record<string, Valor>; itens?: { INFORMARPRECO?: string; item?: Record<string, Valor>[] } } } };
+
+  it('monta cabeçalho e itens sem VLRUNIT e devolve o NUNOTA', async () => {
+    const { incluirNotaOrcamento } = await import('../lib/erp/orcamentoSankhya');
+    sankhyaFalso((c) => (ehLogin(c) ? LOGIN_OK : { json: { status: '1', responseBody: { pk: { NUNOTA: { $: '5001' } } } } }));
+
+    expect(await incluirNotaOrcamento(1, configOauth(), cred, dados)).toEqual({ nunota: 5001 });
+
+    const chamada = chamadas.find((c) => servicoDe(c) === 'CACSP.incluirNota')!;
+    expect(chamada.cabecalhos.get('x-token')).toBe('xtoken-secreto');
+    const nota = (JSON.parse(chamada.corpo) as CorpoNota).requestBody!.nota!;
+    expect(nota.cabecalho).toMatchObject({
+      CODPARC: { $: '77' },
+      CODEMP: { $: '1' },
+      CODVEND: { $: '55' },
+      CODTIPOPER: { $: '999' },
+      CODTIPVENDA: { $: '12' },
+      CODNAT: { $: '1010100' },
+      TIPMOV: { $: 'P' },
+      OBSERVACAO: { $: 'FutureChat #8 - Orçamento pelo WhatsApp' },
+    });
+    expect(nota.cabecalho!.NUNOTA).toEqual({});
+    expect(nota.cabecalho!.DTNEG?.$).toMatch(/^\d{2}\/\d{2}\/\d{4}$/);
+    expect(nota.cabecalho!.CODCENCUS).toBeUndefined();
+    expect(nota.itens!.INFORMARPRECO).toBe('False');
+    expect(nota.itens!.item!.map((i) => [i.CODPROD?.$, i.QTDNEG?.$, i.CODVOL?.$])).toEqual([
+      ['10234', '10', 'RL'],
+      ['555', '2.5', undefined],
+    ]);
+    for (const item of nota.itens!.item!) expect(item.VLRUNIT).toBeUndefined();
+  });
+
+  it('sem vendedor no Sankhya: CODVEND fica fora', async () => {
+    const { incluirNotaOrcamento } = await import('../lib/erp/orcamentoSankhya');
+    sankhyaFalso((c) => (ehLogin(c) ? LOGIN_OK : { json: { status: '1', responseBody: { pk: { NUNOTA: { $: '5002' } } } } }));
+    await incluirNotaOrcamento(1, configOauth(), cred, { ...dados, codVend: null });
+    const nota = (JSON.parse(chamadas.find((c) => servicoDe(c) === 'CACSP.incluirNota')!.corpo) as CorpoNota).requestBody!.nota!;
+    expect(nota.cabecalho!.CODVEND).toBeUndefined();
+  });
+
+  it('recusa do Sankhya (status 0) e resposta sem NUNOTA viram ErroErp', async () => {
+    const { incluirNotaOrcamento } = await import('../lib/erp/orcamentoSankhya');
+    sankhyaFalso((c) => (ehLogin(c) ? LOGIN_OK : { json: { status: '0', statusMessage: 'Parceiro sem tabela de preço' } }));
+    await expect(incluirNotaOrcamento(1, configOauth(), cred, dados)).rejects.toThrow('Parceiro sem tabela de preço');
+    esquecerSessoesSankhya(1);
+    sankhyaFalso((c) => (ehLogin(c) ? LOGIN_OK : { json: { status: '1', responseBody: {} } }));
+    await expect(incluirNotaOrcamento(1, configOauth(), cred, dados)).rejects.toBeInstanceOf(ErroErp);
+  });
+
+  it('procurarNotaPorMarca acha só a marca exata (FutureChat #8 não casa com #80)', async () => {
+    const { procurarNotaPorMarca } = await import('../lib/erp/orcamentoSankhya');
+    sankhyaFalso((c) =>
+      ehLogin(c) ? LOGIN_OK : { json: entidades(['NUNOTA', 'OBSERVACAO'], [[7001, 'FutureChat #80 - Orçamento'], [7002, 'FutureChat #8 - Orçamento']]) },
+    );
+    expect(await procurarNotaPorMarca(1, configOauth(), cred, 'FutureChat #8')).toBe(7002);
+    const busca = chamadas.find((c) => entidadeDe(c) === 'CabecalhoNota')!;
+    expect(parametros(busca)[0]).toBe('%FutureChat #8%');
+  });
+});
