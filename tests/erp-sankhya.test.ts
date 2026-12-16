@@ -283,3 +283,52 @@ describe('diagnosticarSankhya', () => {
     expect(d.orcamento.mensagem).toContain('TOP de teste');
   });
 });
+
+// ---- Task 4: parceiro ativo no Sankhya ----
+
+describe('situacaoParceiroSankhya', () => {
+  const LOGIN_OK = { json: { access_token: 'AT1', expires_in: 300 } };
+  const CAMPOS = ['CODPARC', 'ATIVO', 'BLOQUEAR'];
+  const responderParceiro = (linha: unknown[] | null) => (c: Chamada) => (ehLogin(c) ? LOGIN_OK : { json: entidades(CAMPOS, linha ? [linha] : []) });
+
+  beforeEach(async () => (await import('../lib/erp/parceiro')).limparCacheParceiros());
+
+  it.each([
+    [[77, 'S', 'N'], 'ativo'],
+    [[77, 'N', 'N'], 'inativo'],
+    [[77, 'S', 'S'], 'inativo'],
+    [null, 'inativo'],
+  ] as const)('%j → %s', async (linha, esperado) => {
+    const { situacaoParceiroSankhya } = await import('../lib/erp/parceiro');
+    sankhyaFalso(responderParceiro(linha ? [...linha] : null));
+    expect(await situacaoParceiroSankhya(1, configOauth(), cred, 77)).toBe(esperado);
+    const consulta = chamadas.find((c) => entidadeDe(c) === 'Parceiro')!;
+    expect(corpoDe(consulta).requestBody?.dataSet?.criteria?.expression?.$).toBe('this.CODPARC = ?');
+    expect(parametros(consulta)).toEqual(['77']);
+  });
+
+  it('erro do Sankhya → desconhecido, sem guardar no cache', async () => {
+    const { situacaoParceiroSankhya } = await import('../lib/erp/parceiro');
+    sankhyaFalso((c) => (ehLogin(c) ? LOGIN_OK : { json: { status: '0', statusMessage: 'Erro interno' } }));
+    expect(await situacaoParceiroSankhya(1, configOauth(), cred, 77)).toBe('desconhecido');
+    sankhyaFalso(responderParceiro([77, 'S', 'N']));
+    expect(await situacaoParceiroSankhya(1, configOauth(), cred, 77)).toBe('ativo');
+  });
+
+  it('guarda a resposta por 10 minutos por empresa e parceiro', async () => {
+    const { situacaoParceiroSankhya } = await import('../lib/erp/parceiro');
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-16T12:00:00Z'));
+    sankhyaFalso(responderParceiro([77, 'N', 'N']));
+    expect(await situacaoParceiroSankhya(1, configOauth(), cred, 77)).toBe('inativo');
+    const feitas = chamadas.length;
+
+    vi.setSystemTime(new Date('2026-12-16T12:09:00Z'));
+    expect(await situacaoParceiroSankhya(1, configOauth(), cred, 77)).toBe('inativo');
+    expect(chamadas.length).toBe(feitas);
+
+    vi.setSystemTime(new Date('2026-12-16T12:11:00Z'));
+    await situacaoParceiroSankhya(1, configOauth(), cred, 77);
+    expect(chamadas.length).toBeGreaterThan(feitas);
+  });
+});

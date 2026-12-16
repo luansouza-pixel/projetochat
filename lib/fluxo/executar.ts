@@ -1,5 +1,7 @@
 import type { Canal, Prisma } from '@prisma/client';
+import { TEXTOS_ACESSO } from '../acesso/textos';
 import { registrarEventoSistema } from '../conversas';
+import { situacaoParceiro } from '../erp/parceiro';
 import { prisma } from '../prisma';
 import { enfileirar } from '../whatsapp/fila';
 import { consultarErp } from '../erp/consultar';
@@ -43,7 +45,8 @@ export function notaTransferencia(variaveis: Record<string, string>): string {
 export async function executarFluxo(p: {
   conversaId: number;
   canal: Canal;
-  autorizado: { nome: string; vendedorId: number | null };
+  /** codParc: parceiro no Sankhya; inativo/bloqueado lá → nada do ERP sai para ele */
+  autorizado: { id?: number; nome: string; vendedorId: number | null; codParc?: number | null; testador?: boolean; filialId?: number | null };
   texto?: string;
   agora: Date;
   departamentoPadraoId: number | null;
@@ -61,7 +64,18 @@ export async function executarFluxo(p: {
     : null;
 
   const ctx: ContextoFluxo = { fluxoId: fluxo.id, versao: fluxo.versao, agora: p.agora, nome: p.autorizado.nome, vendedor: vendedor?.nome ?? null };
-  const r = await comConsulta(fluxo.definicao, avancar(fluxo.definicao, lerEstado(conversa.fluxoEstado), { texto: p.texto }, ctx), ctx, p.canal.empresaId);
+  const inicial = avancar(fluxo.definicao, lerEstado(conversa.fluxoEstado), { texto: p.texto }, ctx);
+
+  // Antes de qualquer dado do ERP: parceiro inativo/bloqueado no Sankhya é tratado como não autorizado
+  let parceiro: Awaited<ReturnType<typeof situacaoParceiro>> = 'sem_verificacao';
+  if (inicial.acao?.tipo === 'consultar' && p.autorizado.codParc) {
+    parceiro = await situacaoParceiro(p.canal.empresaId, p.autorizado.codParc);
+    if (parceiro === 'inativo') {
+      await bloquearParceiroInativo(p.conversaId, { ...inicial.estado, passo: null }, p.departamentoPadraoId);
+      return true;
+    }
+  }
+  const r = await comConsulta(fluxo.definicao, inicial, ctx, p.canal.empresaId, parceiro === 'desconhecido');
 
   // Estado primeiro: se um envio falhar, a próxima mensagem continua do ponto certo
   await prisma.conversa.update({ where: { id: p.conversaId }, data: { fluxoEstado: r.estado as unknown as Prisma.InputJsonObject } });
@@ -81,6 +95,17 @@ export async function executarFluxo(p: {
   return true;
 }
 
+/** Parceiro inativo/bloqueado no Sankhya: só a recusa fixa (sem nada do ERP) e a conversa vai para a equipe */
+async function bloquearParceiroInativo(conversaId: number, estado: EstadoFluxo, departamentoPadraoId: number | null) {
+  await prisma.conversa.update({ where: { id: conversaId }, data: { fluxoEstado: estado as unknown as Prisma.InputJsonObject } });
+  await enfileirar({ conversaId, origem: 'BOT', conteudo: { tipo: 'texto', texto: TEXTOS_ACESSO.negado } });
+  const { count } = await prisma.conversa.updateMany({
+    where: { id: conversaId, status: 'BOT' },
+    data: { status: 'FILA', departamentoId: departamentoPadraoId, operadorId: null },
+  });
+  if (count) await registrarEventoSistema(conversaId, 'Parceiro inativo/bloqueado no Sankhya: nenhum dado do ERP foi enviado. Confira o cadastro do parceiro.');
+}
+
 /** Consulta ao ERP pedida pelo passo "Consulta de produto": falha vira aviso + atendente (nunca dado inventado) */
 export async function resultadoConsulta(empresaId: number, busca: string, tabela: string): Promise<ResultadoConsultaFluxo> {
   try {
@@ -94,9 +119,11 @@ export async function resultadoConsulta(empresaId: number, busca: string, tabela
 }
 
 /** Se o motor pediu uma consulta, faz e continua o fluxo; as saídas das duas etapas vão juntas, na ordem */
-async function comConsulta(definicao: Definicao, r: ResultadoFluxo, ctx: ContextoFluxo, empresaId: number): Promise<ResultadoFluxo> {
+async function comConsulta(definicao: Definicao, r: ResultadoFluxo, ctx: ContextoFluxo, empresaId: number, parceiroDesconhecido = false): Promise<ResultadoFluxo> {
   if (r.acao?.tipo !== 'consultar') return r;
-  const depois = continuarAposConsulta(definicao, r.estado, await resultadoConsulta(empresaId, r.acao.busca, r.acao.tabela), ctx);
+  // Sem saber se o parceiro está ativo, o bot age como com o ERP fora do ar: avisa e chama atendente
+  const resultado = parceiroDesconhecido ? { falhou: true as const } : await resultadoConsulta(empresaId, r.acao.busca, r.acao.tabela);
+  const depois = continuarAposConsulta(definicao, r.estado, resultado, ctx);
   return { ...depois, saidas: [...r.saidas, ...depois.saidas] };
 }
 

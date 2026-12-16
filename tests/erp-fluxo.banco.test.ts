@@ -1,9 +1,12 @@
 import type { Prisma } from '@prisma/client';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { afterAll, beforeAll, beforeEach, expect, test } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from 'vitest';
+import { TEXTOS_ACESSO } from '../lib/acesso/textos';
 import { cifrar } from '../lib/cripto';
 import { limparCacheErp } from '../lib/erp/consultar';
+import { limparCacheParceiros } from '../lib/erp/parceiro';
+import { esquecerSessoesSankhya } from '../lib/erp/sankhya';
 import { TEXTO_CHAMANDO_ATENDENTE, TEXTO_CONSULTA_INDISPONIVEL } from '../lib/fluxo/motor';
 import type { Definicao } from '../lib/fluxo/tipos';
 import { prisma } from '../lib/prisma';
@@ -37,6 +40,7 @@ beforeAll(async () => {
   erpUrl = `http://127.0.0.1:${(servidor.address() as AddressInfo).port}/produtos?q={busca}`;
 });
 afterAll(() => new Promise<void>((ok) => servidor.close(() => ok())));
+afterEach(() => vi.unstubAllGlobals());
 beforeEach(async () => {
   await limparBanco();
   pedidos = [];
@@ -131,4 +135,93 @@ test('a mesma busca dentro do tempo de cache não chama o ERP de novo', async ()
   await receber('parafuso');
   await receber('parafuso');
   expect(pedidos).toHaveLength(1);
+});
+
+// ---- Parceiro inativo no Sankhya (Task 4 do Plano 5) ----
+
+/** Sankhya falso: login OAuth, Parceiro com a situação pedida e a consulta SQL de produtos */
+function sankhyaFalso(parceiro: { ativo: 'S' | 'N'; bloquear: 'S' | 'N' } | 'erro') {
+  const chamadas: string[] = [];
+  vi.stubGlobal('fetch', async (url: URL | string, init: RequestInit = {}) => {
+    const endereco = String(url);
+    chamadas.push(endereco);
+    const json = (dados: unknown) => new Response(JSON.stringify(dados), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    if (endereco.endsWith('/authenticate')) return json({ access_token: 'AT1', expires_in: 300 });
+    const corpo = JSON.parse(String(init.body ?? '{}'));
+    if (corpo.serviceName === 'CRUDServiceProvider.loadRecords' && corpo.requestBody?.dataSet?.rootEntity === 'Parceiro') {
+      if (parceiro === 'erro') return json({ status: '0', statusMessage: 'Erro interno do Sankhya' });
+      return json({
+        status: '1',
+        responseBody: { entities: { total: '1', metadata: { fields: { field: [{ name: 'CODPARC' }, { name: 'ATIVO' }, { name: 'BLOQUEAR' }] } }, entity: { f0: { $: '77' }, f1: { $: parceiro.ativo }, f2: { $: parceiro.bloquear } } } },
+      });
+    }
+    return json({ status: '1', responseBody: { fieldsMetadata: [{ name: 'CODIGO' }, { name: 'NOME' }, { name: 'UNIDADE' }, { name: 'ESTOQUE' }, { name: 'PRECO_PSCF30' }], rows: [[1001, 'CABO 2,5MM', 'RL', 35, 132.93]] } });
+  });
+  return chamadas;
+}
+
+async function cenarioSankhya(codParc: number | null) {
+  const { empresaId, canalId, departamentoId } = await criarEmpresaTeste();
+  limparCacheErp(empresaId);
+  limparCacheParceiros();
+  esquecerSessoesSankhya(empresaId);
+  await prisma.numeroAutorizado.create({
+    data: { empresaId, telefone: TELEFONE, telefoneChave: chaveTelefone(TELEFONE), nome: 'João', ativadoEm: QUARTA_10H, codParc },
+  });
+  const fluxo = await prisma.fluxo.create({
+    data: { empresaId, nome: 'Consulta', definicao: DEF as unknown as Prisma.InputJsonObject, versao: 2, publicadoEm: QUARTA_10H },
+  });
+  const canal = await prisma.canal.update({ where: { id: canalId }, data: { fluxoId: fluxo.id } });
+  await prisma.integracaoErp.create({
+    data: {
+      empresaId,
+      tipo: 'SANKHYA',
+      ativo: true,
+      config: { sankhya: { modo: 'oauth', leitura: 'sql' } },
+      credenciais: { token: cifrar('xt'), clientId: cifrar('cid'), clientSecret: cifrar('cs') },
+    },
+  });
+  const receber = (texto: string) =>
+    receberMensagem(canal, { wamid: `wamid.in.${++seq}`, de: TELEFONE, tipo: 'texto', texto, recebidaEm: QUARTA_10H }, QUARTA_10H, provedor);
+  return { departamentoId, receber };
+}
+
+test('parceiro inativo no Sankhya: só a recusa fixa, conversa vai para a fila e nenhum dado do ERP sai', async () => {
+  const chamadas = sankhyaFalso({ ativo: 'N', bloquear: 'N' });
+  const { receber, departamentoId } = await cenarioSankhya(77);
+  await receber('oi');
+  await receber('1001');
+
+  const saidas = await saidasBot();
+  expect(saidas).toEqual(['Digite o código ou nome:', TEXTOS_ACESSO.negado]);
+  expect(saidas.join(' ')).not.toContain('CABO');
+  expect(chamadas.some((u) => u.includes('DbExplorerSP'))).toBe(false);
+  expect(await conversa()).toMatchObject({ status: 'FILA', departamentoId, operadorId: null });
+  const nota = await prisma.mensagem.findFirst({ where: { origem: 'SISTEMA' }, orderBy: { id: 'desc' } });
+  expect(nota?.texto).toContain('Parceiro inativo/bloqueado no Sankhya');
+});
+
+test('parceiro ativo (ou número sem codParc): a consulta funciona como antes', async () => {
+  for (const codParc of [77, null]) {
+    await limparBanco();
+    sankhyaFalso({ ativo: 'S', bloquear: 'N' });
+    const { receber } = await cenarioSankhya(codParc);
+    await receber('oi');
+    await receber('1001');
+    expect(await saidasBot()).toEqual([
+      'Digite o código ou nome:',
+      'Encontrei este produto:\n\n*1001 - CABO 2,5MM*\nPreço de referência (PSCF 30%): R$ 132,93 / RL\nDisponível: 35 RL',
+      'Obrigado!',
+    ]);
+  }
+});
+
+test('Sankhya não responde sobre o parceiro: avisa que a consulta está indisponível e chama atendente, sem dado do ERP', async () => {
+  const chamadas = sankhyaFalso('erro');
+  const { receber, departamentoId } = await cenarioSankhya(77);
+  await receber('oi');
+  await receber('1001');
+  expect((await saidasBot()).slice(-2)).toEqual([TEXTO_CONSULTA_INDISPONIVEL, TEXTO_CHAMANDO_ATENDENTE]);
+  expect(chamadas.some((u) => u.includes('DbExplorerSP'))).toBe(false);
+  expect(await conversa()).toMatchObject({ status: 'FILA', departamentoId });
 });
