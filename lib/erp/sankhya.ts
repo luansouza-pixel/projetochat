@@ -124,6 +124,17 @@ const sessaoVencida = (status: number, corpo: unknown) => status === 401 || (cor
 const semAcento = (t: string) => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 const ehRecusaPorPermissao = (t: string) => /permiss|acesso negado|nao autorizado/.test(semAcento(t));
 
+/** Sessão guardada da empresa (ou um login novo quando venceu ou quando renovar = true) */
+async function obterSessao(empresaId: number, config: ConfigErp, cred: CredenciaisErp, renovar = false): Promise<Sessao> {
+  const chave = chaveSessao(empresaId, config, cred);
+  let sessao = sessoes.get(chave);
+  if (renovar || !sessao || sessao.expira < Date.now()) {
+    sessao = await entrar(config, cred);
+    sessoes.set(chave, sessao);
+  }
+  return sessao;
+}
+
 /**
  * Chama um serviço do Sankhya com a sessão guardada (entra de novo uma vez se ela venceu antes da hora).
  * Devolve o responseBody. status ≠ '1' → ErroErp com a mensagem do Sankhya; recusa por permissão → ErroSemPermissao.
@@ -136,18 +147,8 @@ export async function chamarServico(
   requestBody: object,
   rotulo = `a chamada ${servico}`,
 ): Promise<unknown> {
-  const chave = chaveSessao(empresaId, config, cred);
-  let sessao = sessoes.get(chave);
-  if (!sessao || sessao.expira < Date.now()) {
-    sessao = await entrar(config, cred);
-    sessoes.set(chave, sessao);
-  }
-  let r = await postarServico(config, sessao, servico, requestBody);
-  if (sessaoVencida(r.status, r.corpo)) {
-    sessao = await entrar(config, cred);
-    sessoes.set(chave, sessao);
-    r = await postarServico(config, sessao, servico, requestBody);
-  }
+  let r = await postarServico(config, await obterSessao(empresaId, config, cred), servico, requestBody);
+  if (sessaoVencida(r.status, r.corpo)) r = await postarServico(config, await obterSessao(empresaId, config, cred, true), servico, requestBody);
 
   const corpo = r.corpo as RespostaServico | null;
   if (r.status >= 400 && !corpo) throw new ErroErp(`O Sankhya respondeu HTTP ${r.status}: ${semSegredos(trecho(r.texto), cred) || 'sem detalhes'}`);
@@ -326,4 +327,55 @@ export async function consultarSankhya(
 export function esquecerSessoesSankhya(empresaId: number) {
   for (const chave of sessoes.keys()) if (chave.startsWith(`${empresaId}:`)) sessoes.delete(chave);
   usaServicosAte.delete(empresaId);
+}
+
+export type ItemDiagnostico = { ok: boolean; mensagem: string };
+export type DiagnosticoSankhya = { login: ItemDiagnostico; sql: ItemDiagnostico; servicos: ItemDiagnostico; orcamento: ItemDiagnostico };
+
+const mensagemDe = (e: unknown) => (e instanceof ErroErp ? e.message : `Falha inesperada: ${(e as Error).message}`);
+
+/** Parâmetros do orçamento preenchidos para o modo atual (sem chamar o Sankhya) */
+export function diagnosticoOrcamento(config: ConfigErp, nomesFiliais: Record<string, string> = {}): ItemDiagnostico {
+  const o = config.sankhya.orcamento;
+  const top = o.modoTeste ? o.topTeste : o.topOrcamento;
+  if (!top) return { ok: false, mensagem: o.modoTeste ? 'Preencha a TOP de teste para fazer orçamentos em modo de teste.' : 'Preencha a TOP de orçamento.' };
+  const filiaisComCodigo = Object.keys(nomesFiliais).filter((c) => /^\d{1,6}$/.test(c));
+  if (!o.empresaPadrao && !filiaisComCodigo.length) {
+    return { ok: false, mensagem: 'Informe a empresa padrão do orçamento (CODEMP) ou o código das filiais em Configurações → Filiais.' };
+  }
+  return { ok: true, mensagem: `Orçamentos vão para a TOP ${top}${o.modoTeste ? ' (modo de teste)' : ''}. A gravação é conferida no primeiro orçamento.` };
+}
+
+async function diagnosticarSql(empresaId: number, config: ConfigErp, cred: CredenciaisErp): Promise<ItemDiagnostico> {
+  const liberado = { ok: true, mensagem: 'Consultas SQL liberadas (DbExplorerSP).' };
+  try {
+    await chamarServico(empresaId, config, cred, 'DbExplorerSP.executeQuery', { sql: 'SELECT 1 FROM DUAL' }, 'a consulta SQL');
+    return liberado;
+  } catch (e) {
+    if (e instanceof ErroSemPermissao) return { ok: false, mensagem: `Sem permissão para consultas SQL (DbExplorerSP): ${e.message} A leitura automática usa os serviços padrão.` };
+    // Banco que não é Oracle não tem DUAL: tenta sem
+    try {
+      await chamarServico(empresaId, config, cred, 'DbExplorerSP.executeQuery', { sql: 'SELECT 1' }, 'a consulta SQL');
+      return liberado;
+    } catch (e2) {
+      return { ok: false, mensagem: mensagemDe(e2) };
+    }
+  }
+}
+
+/** Botão "Testar": login, SQL, serviços de leitura e parâmetros do orçamento. Nunca lança e nunca grava nada no Sankhya. */
+export async function diagnosticarSankhya(empresaId: number, config: ConfigErp, cred: CredenciaisErp, nomesFiliais: Record<string, string> = {}): Promise<DiagnosticoSankhya> {
+  const orcamento = diagnosticoOrcamento(config, nomesFiliais);
+  try {
+    await obterSessao(empresaId, config, cred, true);
+  } catch (e) {
+    const naoTestado = { ok: false, mensagem: 'Não testado: o login falhou.' };
+    return { login: { ok: false, mensagem: mensagemDe(e) }, sql: naoTestado, servicos: { ...naoTestado }, orcamento };
+  }
+  const sql = await diagnosticarSql(empresaId, config, cred);
+  const servicos = await carregarRegistros(empresaId, config, cred, 'Produto', ['CODPROD'], "this.ATIVO = 'S'", []).then(
+    () => ({ ok: true, mensagem: 'Serviços de leitura liberados (CRUDServiceProvider.loadRecords).' }),
+    (e) => ({ ok: false, mensagem: mensagemDe(e) }),
+  );
+  return { login: { ok: true, mensagem: 'Login aceito pelo Sankhya.' }, sql, servicos, orcamento };
 }

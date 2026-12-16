@@ -229,3 +229,57 @@ describe('leitura automática: SQL recusado por permissão → serviços padrão
     expect(chamadas.some((x) => entidadeDe(x) === 'Produto')).toBe(false);
   });
 });
+
+// ---- Task 3: diagnóstico do "Testar" ----
+
+describe('diagnosticarSankhya', () => {
+  const LOGIN_OK = { json: { access_token: 'AT1', expires_in: 300 } };
+
+  it('login ok, SQL recusado por permissão, serviços ok e orçamento configurado; nada é gravado no Sankhya', async () => {
+    const { diagnosticarSankhya } = await import('../lib/erp/sankhya');
+    sankhyaFalso((c) => {
+      if (ehLogin(c)) return LOGIN_OK;
+      if (servicoDe(c) === 'DbExplorerSP.executeQuery') return { json: { status: '0', statusMessage: 'Usuário não autorizado a executar DbExplorerSP' } };
+      if (servicoDe(c) === 'CRUDServiceProvider.loadRecords') return { json: entidades(['CODPROD'], [[1]]) };
+      return { json: { status: '0', statusMessage: 'inesperado' } };
+    });
+    const c = configOauth();
+    c.sankhya.orcamento.topTeste = 999;
+    c.sankhya.orcamento.empresaPadrao = 1;
+
+    const d = await diagnosticarSankhya(1, c, cred);
+
+    expect(d.login.ok).toBe(true);
+    expect(d.sql.ok).toBe(false);
+    expect(d.sql.mensagem).toMatch(/permiss/i);
+    expect(d.servicos.ok).toBe(true);
+    expect(d.orcamento).toEqual({ ok: true, mensagem: expect.stringContaining('999') });
+    expect(chamadas.some((x) => servicoDe(x) === 'CACSP.incluirNota')).toBe(false);
+  });
+
+  it('SQL Oracle recusado por sintaxe: tenta SELECT 1 sem DUAL', async () => {
+    const { diagnosticarSankhya } = await import('../lib/erp/sankhya');
+    sankhyaFalso((c) => {
+      if (ehLogin(c)) return LOGIN_OK;
+      if (servicoDe(c) === 'DbExplorerSP.executeQuery')
+        return corpoDe(c).requestBody?.sql?.includes('DUAL') ? { json: { status: '0', statusMessage: "Invalid object name 'DUAL'." } } : { json: { status: '1', responseBody: { fieldsMetadata: [], rows: [[1]] } } };
+      return { json: entidades(['CODPROD'], [[1]]) };
+    });
+    const d = await diagnosticarSankhya(1, configOauth(), cred);
+    expect(d.sql.ok).toBe(true);
+  });
+
+  it('login recusado: as 4 linhas explicam o que falta, sem lançar erro', async () => {
+    const { diagnosticarSankhya } = await import('../lib/erp/sankhya');
+    sankhyaFalso(() => ({ status: 401, json: { error: 'invalid_client' } }));
+
+    const d = await diagnosticarSankhya(1, configOauth(), cred);
+
+    expect(d.login.ok).toBe(false);
+    expect(d.login.mensagem).toContain('HTTP 401');
+    expect(d.sql).toEqual({ ok: false, mensagem: 'Não testado: o login falhou.' });
+    expect(d.servicos).toEqual({ ok: false, mensagem: 'Não testado: o login falhou.' });
+    expect(d.orcamento.ok).toBe(false);
+    expect(d.orcamento.mensagem).toContain('TOP de teste');
+  });
+});

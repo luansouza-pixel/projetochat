@@ -48,6 +48,7 @@ export default rota({
           vendedorId: dados.vendedorId ?? null,
           filialId: dados.filialId ?? null,
           observacao: dados.observacao ?? null,
+          testador: dados.testador ?? false,
         },
       });
       const { codigo, codigoExpiraEm, dados: dadosCodigo } = novoCodigo(criado.id, config.diasValidadeCodigo, agora);

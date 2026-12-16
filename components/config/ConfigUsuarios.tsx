@@ -9,14 +9,15 @@ type Usuario = {
   email: string;
   ativo: boolean;
   todasFiliais: boolean;
+  codVendSankhya: number | null;
   ultimoAcesso: string | null;
   perfil: { id: number; nome: string } | null;
   filiais: number[];
   departamentos: number[];
 };
-type Form = { id: number; nome: string; email: string; senha: string; perfilId: string; todasFiliais: boolean; filiais: number[]; departamentos: number[] };
+type Form = { id: number; nome: string; email: string; senha: string; perfilId: string; todasFiliais: boolean; filiais: number[]; departamentos: number[]; codVendSankhya: string };
 
-const VAZIO: Form = { id: 0, nome: '', email: '', senha: '', perfilId: '', todasFiliais: true, filiais: [], departamentos: [] };
+const VAZIO: Form = { id: 0, nome: '', email: '', senha: '', perfilId: '', todasFiliais: true, filiais: [], departamentos: [], codVendSankhya: '' };
 
 function alternarItem(lista: number[], id: number) {
   return lista.includes(id) ? lista.filter((i) => i !== id) : [...lista, id];
@@ -33,8 +34,8 @@ export function ConfigUsuarios() {
   const salvar = async () => {
     if (!form) return;
     try {
-      const { id, senha, perfilId, ...resto } = form;
-      const corpo = { ...resto, perfilId: perfilId ? Number(perfilId) : undefined, ...(senha ? { senha } : {}) };
+      const { id, senha, perfilId, codVendSankhya, ...resto } = form;
+      const corpo = { ...resto, perfilId: perfilId ? Number(perfilId) : undefined, codVendSankhya: codVendSankhya ? Number(codVendSankhya) : null, ...(senha ? { senha } : {}) };
       await api(id ? `/api/usuarios/${id}` : '/api/usuarios', { metodo: id ? 'PUT' : 'POST', corpo });
       avisar('Usuário salvo.', 'ok');
       setForm(null);
@@ -75,7 +76,7 @@ export function ConfigUsuarios() {
               <div style={{ display: 'flex', gap: 6, justifyContent: 'flex-end' }}>
                 <Botao
                   variante="secundario"
-                  onClick={() => setForm({ id: u.id, nome: u.nome, email: u.email, senha: '', perfilId: u.perfil ? String(u.perfil.id) : '', todasFiliais: u.todasFiliais, filiais: u.filiais, departamentos: u.departamentos })}
+                  onClick={() => setForm({ id: u.id, nome: u.nome, email: u.email, senha: '', perfilId: u.perfil ? String(u.perfil.id) : '', todasFiliais: u.todasFiliais, filiais: u.filiais, departamentos: u.departamentos, codVendSankhya: u.codVendSankhya ? String(u.codVendSankhya) : '' })}
                 >
                   Editar
                 </Botao>
@@ -111,6 +112,7 @@ export function ConfigUsuarios() {
             <option value="">Selecione...</option>
             {(perfis.dados?.perfis || []).map((p) => <option key={p.id} value={p.id}>{p.nome}</option>)}
           </Selecao>
+          <Campo rotulo="Código de vendedor no Sankhya (CODVEND, opcional)" inputMode="numeric" value={form.codVendSankhya} onChange={(e) => setForm({ ...form, codVendSankhya: e.target.value.replace(/\D/g, '') })} />
 
           <div style={{ fontSize: 12, fontWeight: 600, color: cores.textMuted, margin: '6px 0 4px' }}>Filiais que pode acessar</div>
           <Marcador rotulo="Todas as filiais (inclusive as futuras)" checked={form.todasFiliais} onChange={(v) => setForm({ ...form, todasFiliais: v })} />

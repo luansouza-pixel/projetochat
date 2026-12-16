@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { api, useDados } from '../../lib/cliente';
-import { configPadrao, SQL_SANKHYA_PADRAO, type ConfigErp as Config, type ProdutoErp, type TabelaPreco } from '../../lib/erp/tipos';
+import { configPadrao, SQL_SANKHYA_PADRAO, type ConfigErp as Config, type ConfigOrcamento, type ProdutoErp, type TabelaPreco } from '../../lib/erp/tipos';
 import { AreaTexto, Botao, Campo, Celula, Marcador, Mensagem, Painel, Selecao, Selo, Tabela, useUi } from '../ui';
 
 type Tipo = 'SANKHYA' | 'REST';
@@ -14,7 +14,15 @@ type Integracao = {
   atualizadoEm: string | null;
 };
 type Cred = Record<'token' | 'usuario' | 'senha' | 'cabecalhoValor' | 'appkey' | 'clientId' | 'clientSecret', string>;
-type Teste = { produtos: ProdutoErp[]; amostra?: unknown; ms: number; tabelas: TabelaPreco[] };
+type ItemDiagnostico = { ok: boolean; mensagem: string };
+type Diagnostico = { login: ItemDiagnostico; sql: ItemDiagnostico; servicos: ItemDiagnostico; orcamento: ItemDiagnostico };
+type Teste = { produtos: ProdutoErp[]; amostra?: unknown; ms: number; tabelas: TabelaPreco[]; diagnostico?: Diagnostico; erro?: string };
+type FilialPainel = { id: number; nome: string; codigo: string };
+
+const ROTULOS_DIAGNOSTICO: Record<keyof Diagnostico, string> = { login: 'Login', sql: 'Consulta SQL', servicos: 'Serviços de leitura', orcamento: 'Orçamentos' };
+
+/** Campo numérico de código do Sankhya: vazio = null */
+const numeroOuNulo = (v: string) => (v.trim() ? Number(v.replace(/\D/g, '')) || null : null);
 
 const CRED_VAZIA: Cred = { token: '', usuario: '', senha: '', cabecalhoValor: '', appkey: '', clientId: '', clientSecret: '' };
 
@@ -41,6 +49,8 @@ export function ConfigErp() {
 
 function Formulario({ inicial, aoSalvar }: { inicial: Integracao; aoSalvar: () => void }) {
   const { cores, avisar, isMobile } = useUi();
+  const { dados: filiaisPainel } = useDados<FilialPainel[]>('/api/filiais');
+  const filiaisComCodigo = (filiaisPainel ?? []).filter((f) => /^\d{1,6}$/.test(f.codigo?.trim() ?? ''));
   const [tipo, setTipo] = useState<Tipo>(inicial.tipo);
   const [ativo, setAtivo] = useState(inicial.ativo);
   const [config, setConfig] = useState<Config>(inicial.config);
@@ -55,6 +65,11 @@ function Formulario({ inicial, aoSalvar }: { inicial: Integracao; aoSalvar: () =
   const sankhya = config.sankhya;
   const mudarRest = (parcial: Partial<Config['rest']>) => setConfig((c) => ({ ...c, rest: { ...c.rest, ...parcial } }));
   const mudarSankhya = (parcial: Partial<Config['sankhya']>) => setConfig((c) => ({ ...c, sankhya: { ...c.sankhya, ...parcial } }));
+  const orc = sankhya.orcamento;
+  const mudarOrcamento = (parcial: Partial<ConfigOrcamento>) => mudarSankhya({ orcamento: { ...orc, ...parcial } });
+  const campoCodigo = (rotulo: string, chave: Exclude<keyof ConfigOrcamento, 'modoTeste' | 'validadeDias'>) => (
+    <Campo key={chave} rotulo={rotulo} inputMode="numeric" value={orc[chave] ?? ''} onChange={(e) => mudarOrcamento({ [chave]: numeroOuNulo(e.target.value) })} />
+  );
 
   const corpo = () => ({ tipo, ativo, config, credenciais: cred });
 
@@ -137,7 +152,7 @@ function Formulario({ inicial, aoSalvar }: { inicial: Integracao; aoSalvar: () =
           <Marcador rotulo="Integração ligada" descricao="Desligada, o bot responde que a consulta está indisponível e a tela de Estoque não busca." checked={ativo} onChange={setAtivo} />
           <div style={grade}>
             <Selecao rotulo="Tipo de ERP" value={tipo} onChange={(e) => { setTipo(e.target.value as Tipo); setTeste(null); setErroTeste(null); }}>
-              <option value="SANKHYA">Sankhya (consulta SQL)</option>
+              <option value="SANKHYA">Sankhya</option>
               <option value="REST">API REST (JSON)</option>
             </Selecao>
             {tipo === 'SANKHYA' && (
@@ -168,7 +183,56 @@ function Formulario({ inicial, aoSalvar }: { inicial: Integracao; aoSalvar: () =
               Use um usuário do Sankhya só com permissão de consulta.
             </p>
             <Botao variante="link" onClick={() => mudarSankhya({ sql: SQL_SANKHYA_PADRAO })}>Restaurar o modelo de consulta</Botao>
+            <div style={{ ...grade, marginTop: 12 }}>
+              <Selecao rotulo="Leitura de produtos" value={sankhya.leitura} onChange={(e) => mudarSankhya({ leitura: e.target.value as Config['sankhya']['leitura'] })}>
+                <option value="auto">Automática (SQL; se o Sankhya recusar, serviços padrão)</option>
+                <option value="sql">Só a consulta SQL</option>
+                <option value="servicos">Só os serviços padrão (sem SQL)</option>
+              </Selecao>
+            </div>
+            <div style={{ fontSize: 12, fontWeight: 600, color: cores.textMuted, margin: '4px 0 4px' }}>Filiais com estoque exibido (código da filial = CODEMP no Sankhya)</div>
+            {filiaisComCodigo.length === 0 ? (
+              <p style={{ fontSize: 12, color: cores.textMuted, margin: '0 0 8px' }}>Nenhuma filial com código numérico. Cadastre o CODEMP no código da filial em Configurações → Filiais.</p>
+            ) : (
+              <div style={{ display: 'flex', flexWrap: 'wrap', columnGap: 18 }}>
+                {filiaisComCodigo.map((f) => (
+                  <Marcador
+                    key={f.id}
+                    rotulo={`${f.nome} (${f.codigo.trim()})`}
+                    checked={!sankhya.filiais.length || sankhya.filiais.includes(f.codigo.trim())}
+                    onChange={(marcado) => {
+                      const atuais = sankhya.filiais.length ? sankhya.filiais : filiaisComCodigo.map((x) => x.codigo.trim());
+                      const novas = marcado ? [...new Set([...atuais, f.codigo.trim()])] : atuais.filter((c) => c !== f.codigo.trim());
+                      mudarSankhya({ filiais: novas.length === filiaisComCodigo.length ? [] : novas });
+                    }}
+                  />
+                ))}
+              </div>
+            )}
           </>,
+        )}
+
+      {tipo === 'SANKHYA' &&
+        secao(
+          'Orçamentos pelo WhatsApp',
+          <>
+            <Marcador
+              rotulo="Modo de teste"
+              descricao="Ligado: os orçamentos vão para a TOP de teste e só números marcados como testador (Números autorizados) podem usar. Desligue depois de conferir a nota no Sankhya."
+              checked={orc.modoTeste}
+              onChange={(v) => mudarOrcamento({ modoTeste: v })}
+            />
+            <div style={grade}>
+              {campoCodigo('TOP de teste (CODTIPOPER)', 'topTeste')}
+              {campoCodigo('TOP de orçamento (CODTIPOPER)', 'topOrcamento')}
+              {campoCodigo('Tipo de negociação (CODTIPVENDA)', 'tipoNegociacao')}
+              {campoCodigo('Natureza (CODNAT)', 'natureza')}
+              {campoCodigo('Centro de resultado (CODCENCUS)', 'centroResultado')}
+              {campoCodigo('Empresa padrão (CODEMP)', 'empresaPadrao')}
+              <Campo rotulo="Validade do orçamento (dias)" type="number" min={1} max={90} value={orc.validadeDias} onChange={(e) => mudarOrcamento({ validadeDias: Number(e.target.value) || 7 })} />
+            </div>
+          </>,
+          'O preço de cada item é calculado pelo Sankhya (tabela do parceiro e regras da TOP). A empresa padrão vale para números sem filial com código.',
         )}
 
       {tipo === 'REST' &&
@@ -217,9 +281,12 @@ function Formulario({ inicial, aoSalvar }: { inicial: Integracao; aoSalvar: () =
         'Tabelas de preço',
         <>
           {config.tabelas.map((t, i) => (
-            <div key={i} style={{ display: 'grid', gridTemplateColumns: '140px minmax(0, 1fr) 32px', gap: 10, alignItems: 'start' }}>
+            <div key={i} style={{ display: 'grid', gridTemplateColumns: tipo === 'SANKHYA' ? '120px minmax(0, 1fr) 110px 32px' : '140px minmax(0, 1fr) 32px', gap: 10, alignItems: 'start' }}>
               <Campo aria-label={`Código da tabela ${i + 1}`} placeholder="Código" maxLength={20} value={t.codigo} onChange={(e) => mudarTabela(i, { codigo: e.target.value.toUpperCase().replace(/[^A-Z0-9_]/g, '') })} style={mono} />
               <Campo aria-label={`Nome da tabela ${i + 1}`} placeholder="Nome exibido" maxLength={40} value={t.nome} onChange={(e) => mudarTabela(i, { nome: e.target.value })} />
+              {tipo === 'SANKHYA' && (
+                <Campo aria-label={`Código no Sankhya (CODTAB) da tabela ${i + 1}`} placeholder="CODTAB" inputMode="numeric" value={t.codTab ?? ''} onChange={(e) => mudarTabela(i, { codTab: numeroOuNulo(e.target.value) ?? undefined })} style={mono} />
+              )}
               <button
                 type="button"
                 aria-label={`Remover a tabela ${t.nome || i + 1}`}
@@ -235,7 +302,9 @@ function Formulario({ inicial, aoSalvar }: { inicial: Integracao; aoSalvar: () =
             <Botao variante="link" onClick={() => setConfig((c) => ({ ...c, tabelas: [...c.tabelas, { codigo: `TAB${c.tabelas.length + 1}`, nome: '' }] }))}>+ tabela</Botao>
           )}
         </>,
-        'O código é usado no SQL (PRECO_<código>) e no passo do fluxo; o nome é o que o cliente vê.',
+        tipo === 'SANKHYA'
+          ? 'O código é usado no SQL (PRECO_<código>) e no passo do fluxo; o nome é o que o cliente vê; CODTAB é a tabela no Sankhya, usada na leitura sem SQL.'
+          : 'O código é usado no SQL (PRECO_<código>) e no passo do fluxo; o nome é o que o cliente vê.',
       )}
 
       {secao(
@@ -252,12 +321,25 @@ function Formulario({ inicial, aoSalvar }: { inicial: Integracao; aoSalvar: () =
         <>
           <div style={{ display: 'flex', gap: 8, alignItems: 'flex-start' }}>
             <div style={{ flex: 1 }}>
-              <Campo aria-label="Código ou nome para testar" placeholder="Código ou parte do nome do produto" value={busca} onChange={(e) => setBusca(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && busca.trim() && testar()} />
+              <Campo aria-label="Código ou nome para testar" placeholder={tipo === 'SANKHYA' ? 'Código ou nome (opcional: sem ele, só confere a conexão)' : 'Código ou parte do nome do produto'} value={busca} onChange={(e) => setBusca(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && (busca.trim() || tipo === 'SANKHYA') && testar()} />
             </div>
-            <Botao variante="secundario" onClick={testar} disabled={testando || !busca.trim()}>{testando ? 'Consultando…' : 'Testar'}</Botao>
+            <Botao variante="secundario" onClick={testar} disabled={testando || (!busca.trim() && tipo !== 'SANKHYA')}>{testando ? 'Consultando…' : 'Testar'}</Botao>
           </div>
           {erroTeste && <div role="alert" style={{ padding: 12, borderRadius: 8, backgroundColor: cores.danger + '14', color: cores.danger, fontSize: 13, marginBottom: 12 }}>{erroTeste}</div>}
-          {teste && (
+          {teste?.diagnostico && (
+            <ul aria-label="Diagnóstico do Sankhya" style={{ listStyle: 'none', padding: 0, margin: '0 0 12px', fontSize: 13 }}>
+              {(Object.keys(ROTULOS_DIAGNOSTICO) as (keyof Diagnostico)[]).map((k) => (
+                <li key={k} style={{ display: 'flex', gap: 8, padding: '4px 0', color: cores.textMain }}>
+                  <span aria-hidden style={{ color: teste.diagnostico![k].ok ? cores.success : cores.danger, fontWeight: 700 }}>{teste.diagnostico![k].ok ? '✓' : '✗'}</span>
+                  <span>
+                    <strong>{ROTULOS_DIAGNOSTICO[k]}:</strong> {teste.diagnostico![k].mensagem}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
+          {teste?.erro && <div role="alert" style={{ padding: 12, borderRadius: 8, backgroundColor: cores.danger + '14', color: cores.danger, fontSize: 13, marginBottom: 12 }}>{teste.erro}</div>}
+          {teste && (busca.trim() || !teste.diagnostico) && !teste.erro && (
             <>
               <p style={{ fontSize: 12, color: cores.textMuted, margin: '0 0 8px' }}>
                 {teste.produtos.length} produto(s) em {teste.ms} ms.{teste.produtos.length === 0 && ' Confira o texto buscado e o mapeamento.'}

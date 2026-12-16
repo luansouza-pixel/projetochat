@@ -39,6 +39,34 @@ export type ConfigSankhya = {
   leitura: LeituraSankhya;
   /** CODEMPs cujo estoque aparece por filial (= Filial.codigo); vazio = todas */
   filiais: string[];
+  orcamento: ConfigOrcamento;
+};
+
+/**
+ * Orçamento gravado no Sankhya (CACSP.incluirNota). Códigos do Sankhya; null = não informado.
+ * modoTeste: grava na TOP de teste e só números marcados como testador usam o passo de orçamento.
+ */
+export type ConfigOrcamento = {
+  topOrcamento: number | null;
+  topTeste: number | null;
+  modoTeste: boolean;
+  tipoNegociacao: number | null;
+  natureza: number | null;
+  centroResultado: number | null;
+  validadeDias: number;
+  /** CODEMP usado quando o número não tem filial com código */
+  empresaPadrao: number | null;
+};
+
+export const ORCAMENTO_PADRAO: ConfigOrcamento = {
+  topOrcamento: null,
+  topTeste: null,
+  modoTeste: true,
+  tipoNegociacao: null,
+  natureza: null,
+  centroResultado: null,
+  validadeDias: 7,
+  empresaPadrao: null,
 };
 
 export type LeituraSankhya = 'auto' | 'sql' | 'servicos';
@@ -137,6 +165,6 @@ export function configPadrao(): ConfigErp {
       campos: { codigo: 'codigo', nome: 'nome', unidade: 'unidade', estoque: 'estoque' },
       precos: { PSD: 'precos.PSD', PSCF30: 'precos.PSCF30', PSCF50: 'precos.PSCF50' },
     },
-    sankhya: { modo: 'gateway', url: '', sql: SQL_SANKHYA_PADRAO, leitura: 'auto', filiais: [] },
+    sankhya: { modo: 'gateway', url: '', sql: SQL_SANKHYA_PADRAO, leitura: 'auto', filiais: [], orcamento: { ...ORCAMENTO_PADRAO } },
   };
 }

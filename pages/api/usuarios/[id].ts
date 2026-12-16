@@ -44,6 +44,7 @@ export default rota({
             email: dados.email,
             perfilId: dados.perfilId ?? undefined,
             todasFiliais: dados.todasFiliais,
+            codVendSankhya: dados.codVendSankhya,
             ativo: dados.ativo,
             senhaHash: dados.senha ? await gerarHashSenha(dados.senha) : undefined,
           },

@@ -159,3 +159,25 @@ describe('textoProdutos', () => {
     expect(textoProdutos([], tabela, 'xyz')).toContain('Não encontrei produto para "xyz"');
   });
 });
+
+describe('lerConfig: Sankhya (leitura, filiais, CODTAB e orçamento)', () => {
+  it('sem orçamento salvo usa os padrões: modo de teste ligado e validade de 7 dias', () => {
+    const s = lerConfig({}).sankhya;
+    expect(s.leitura).toBe('auto');
+    expect(s.filiais).toEqual([]);
+    expect(s.orcamento).toEqual({ topOrcamento: null, topTeste: null, modoTeste: true, tipoNegociacao: null, natureza: null, centroResultado: null, validadeDias: 7, empresaPadrao: null });
+  });
+  it('códigos inválidos viram null; inteiros positivos ficam', () => {
+    const o = lerConfig({
+      sankhya: { orcamento: { topOrcamento: 999, topTeste: '998', modoTeste: false, tipoNegociacao: -1, natureza: 'abc', centroResultado: 1.5, validadeDias: 0, empresaPadrao: 1 } },
+    }).sankhya.orcamento;
+    expect(o).toEqual({ topOrcamento: 999, topTeste: 998, modoTeste: false, tipoNegociacao: null, natureza: null, centroResultado: null, validadeDias: 7, empresaPadrao: 1 });
+  });
+  it('lê CODTAB das tabelas, o modo de leitura e só filiais com código numérico', () => {
+    const c = lerConfig({ tabelas: [{ codigo: 'psd', nome: 'PSD', codTab: 4 }, { codigo: 'X', nome: 'X', codTab: 'abc' }], sankhya: { leitura: 'servicos', filiais: ['1', ' 2 ', 'LOJA', '1'] } });
+    expect(c.tabelas).toEqual([{ codigo: 'PSD', nome: 'PSD', codTab: 4 }, { codigo: 'X', nome: 'X' }]);
+    expect(c.sankhya.leitura).toBe('servicos');
+    expect(c.sankhya.filiais).toEqual(['1', '2']);
+    expect(lerConfig({ sankhya: { leitura: 'qualquer' } }).sankhya.leitura).toBe('auto');
+  });
+});

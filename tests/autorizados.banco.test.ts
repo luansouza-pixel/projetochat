@@ -58,3 +58,17 @@ test('editar só o nome mantém a ativação e a conversa', async () => {
   expect(corpo.autorizado.situacao).toBe('ATIVO');
   expect(await statusDa(conversa.id)).toBe('FILA');
 });
+
+test('marca e desmarca o número como testador de orçamento', async () => {
+  const { token, id } = await cenario();
+  const ligar = await chamarRota(handlerAutorizado, { metodo: 'PUT', query: { id }, corpo: { testador: true }, token });
+  expect(ligar.status).toBe(200);
+  expect((ligar.corpo as { autorizado: { testador: boolean } }).autorizado.testador).toBe(true);
+  expect((await prisma.numeroAutorizado.findUniqueOrThrow({ where: { id: Number(id) } })).testador).toBe(true);
+
+  const outro = await chamarRota(handlerAutorizado, { metodo: 'PUT', query: { id }, corpo: { nome: 'Só o nome' }, token });
+  expect((outro.corpo as { autorizado: { testador: boolean } }).autorizado.testador).toBe(true);
+
+  const desligar = await chamarRota(handlerAutorizado, { metodo: 'PUT', query: { id }, corpo: { testador: false }, token });
+  expect((desligar.corpo as { autorizado: { testador: boolean } }).autorizado.testador).toBe(false);
+});

@@ -43,6 +43,7 @@ model Empresa {
   eventosBot       EventoBot[]
   integracaoErp    IntegracaoErp?
   arquivos         Arquivo[]
+  orcamentos       Orcamento[]
 }
 
 model Filial {
@@ -141,6 +142,8 @@ model Usuario {
   superAdmin   Boolean   @default(false)
   /// Se verdadeiro, acessa todas as filiais da empresa; senão só as de UsuarioFilial
   todasFiliais Boolean   @default(true)
+  /// Código do vendedor no Sankhya (CODVEND), usado nos orçamentos dos números deste vendedor
+  codVendSankhya Int?
   ultimoAcesso DateTime?
   criadoEm     DateTime  @default(now())
 
@@ -267,6 +270,7 @@ model Conversa {
   operador     Usuario?      @relation(fields: [operadorId], references: [id], onDelete: SetNull)
   mensagens    Mensagem[]
   pedidos      Pedido[]
+  orcamentos   Orcamento[]
 
   @@index([empresaId, status, ultimaMensagemEm])
   @@index([contatoId])
@@ -370,8 +374,73 @@ model Arquivo {
   enviadoPor        Usuario?          @relation(fields: [enviadoPorId], references: [id], onDelete: SetNull)
   mensagens         Mensagem[]
   mensagensInternas MensagemInterna[]
+  orcamentos        Orcamento[]
 
   @@index([empresaId, criadoEm])
+}
+
+/// Orçamento feito pelo WhatsApp. RASCUNHO = carrinho; ENVIANDO = reservado para gravar no Sankhya (evita duplicar)
+enum StatusOrcamento {
+  RASCUNHO
+  ENVIANDO
+  ENVIADO
+  ERRO
+  CONVERTIDO
+  EXPIRADO
+  CANCELADO
+}
+
+/// Espelho local do orçamento gravado no Sankhya (CACSP.incluirNota). Totais e preços são os devolvidos pelo Sankhya.
+model Orcamento {
+  id                 Int             @id @default(autoincrement())
+  empresaId          Int
+  numeroAutorizadoId Int?
+  conversaId         Int?
+  codParc            Int?
+  codEmp             Int?
+  /// Número único da nota no Sankhya; null até gravar
+  nunota             Int?
+  /// Gravado na TOP de teste (modo de teste da Integração ERP)
+  teste              Boolean         @default(false)
+  clienteNome        String?
+  clienteTelefone    String?
+  status             StatusOrcamento @default(RASCUNHO)
+  totalProdutos      Decimal?        @db.Decimal(14, 2)
+  totalNota          Decimal?        @db.Decimal(14, 2)
+  validoAte          DateTime?
+  /// Último erro ao gravar no Sankhya (sem segredos)
+  erro               String?
+  /// PDF do orçamento
+  arquivoId          Int?
+  criadoEm           DateTime        @default(now())
+  enviadoEm          DateTime?
+  atualizadoEm       DateTime        @updatedAt
+
+  empresa          Empresa           @relation(fields: [empresaId], references: [id], onDelete: Cascade)
+  numeroAutorizado NumeroAutorizado? @relation(fields: [numeroAutorizadoId], references: [id], onDelete: SetNull)
+  conversa         Conversa?         @relation(fields: [conversaId], references: [id], onDelete: SetNull)
+  arquivo          Arquivo?          @relation(fields: [arquivoId], references: [id], onDelete: SetNull)
+  itens            OrcamentoItem[]
+
+  @@unique([empresaId, nunota])
+  @@index([empresaId, status, criadoEm])
+  @@index([numeroAutorizadoId, status])
+}
+
+model OrcamentoItem {
+  id            Int      @id @default(autoincrement())
+  orcamentoId   Int
+  codProd       Int
+  descricao     String
+  unidade       String?
+  quantidade    Decimal  @db.Decimal(14, 3)
+  precoUnitario Decimal? @db.Decimal(14, 4)
+  total         Decimal? @db.Decimal(14, 2)
+  ordem         Int
+
+  orcamento Orcamento @relation(fields: [orcamentoId], references: [id], onDelete: Cascade)
+
+  @@index([orcamentoId, ordem])
 }
 
 model RespostaRapida {
@@ -436,6 +505,8 @@ model NumeroAutorizado {
   codigoHash       String?
   codigoExpiraEm   DateTime?
   tentativasCodigo Int            @default(0)
+  /// Pode usar o passo de orçamento enquanto a Integração ERP está em modo de teste
+  testador         Boolean        @default(false)
   criadoEm         DateTime       @default(now())
   atualizadoEm     DateTime       @updatedAt
 
@@ -443,6 +514,7 @@ model NumeroAutorizado {
   vendedor Usuario?    @relation(fields: [vendedorId], references: [id], onDelete: SetNull)
   filial   Filial?     @relation(fields: [filialId], references: [id], onDelete: SetNull)
   eventos  EventoBot[]
+  orcamentos Orcamento[]
 
   @@unique([empresaId, telefoneChave])
 }

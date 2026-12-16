@@ -70,5 +70,7 @@ export async function lerDadosAutorizado(req: NextApiRequest, empresaId: number,
     filialId,
     observacao: b.observacao === null ? null : texto(b.observacao, { max: 500, nome: 'Observação' }),
     ativo: typeof b.ativo === 'boolean' ? b.ativo : undefined,
+    /** Pode usar o passo de orçamento enquanto a Integração ERP está em modo de teste */
+    testador: typeof b.testador === 'boolean' ? b.testador : undefined,
   };
 }

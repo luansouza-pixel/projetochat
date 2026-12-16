@@ -34,6 +34,7 @@ export default rota({
           senhaHash: await gerarHashSenha(dados.senha!),
           perfilId: dados.perfilId!,
           todasFiliais: dados.todasFiliais ?? true,
+          codVendSankhya: dados.codVendSankhya ?? null,
           filiais: { create: (dados.filiais || []).map((filialId) => ({ filialId })) },
           departamentos: { create: (dados.departamentos || []).map((departamentoId) => ({ departamentoId })) },
         },

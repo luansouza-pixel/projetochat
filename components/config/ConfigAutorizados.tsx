@@ -12,6 +12,7 @@ type Autorizado = {
   telefone: string;
   tipo: Tipo;
   codParc: number | null;
+  testador: boolean;
   ativo: boolean;
   observacao: string | null;
   situacao: Situacao;
@@ -26,9 +27,9 @@ type RespostaCodigo = { codigo: string; codigoExpiraEm: string; autorizado: Auto
 type RespostaEdicao = { autorizado: Autorizado; codigo?: string; codigoExpiraEm?: string };
 type ResultadoImportacao = { aceitos: number; rejeitados: number; erros: { linha: number; motivo: string }[] };
 
-type Form = { id: number; nome: string; telefone: string; tipo: Tipo; codParc: string; vendedorId: string; filialId: string; observacao: string };
+type Form = { id: number; nome: string; telefone: string; tipo: Tipo; codParc: string; vendedorId: string; filialId: string; observacao: string; testador: boolean };
 
-const FORM_VAZIO: Form = { id: 0, nome: '', telefone: '', tipo: 'INSTALADOR', codParc: '', vendedorId: '', filialId: '', observacao: '' };
+const FORM_VAZIO: Form = { id: 0, nome: '', telefone: '', tipo: 'INSTALADOR', codParc: '', vendedorId: '', filialId: '', observacao: '', testador: false };
 
 const NOME_SITUACAO: Record<Situacao, string> = {
   ATIVO: 'Ativo',
@@ -136,6 +137,7 @@ export function ConfigAutorizados() {
       vendedorId: form.vendedorId ? Number(form.vendedorId) : null,
       filialId: form.filialId ? Number(form.filialId) : null,
       observacao: form.observacao || null,
+      testador: form.testador,
     };
     try {
       if (form.id) {
@@ -201,6 +203,7 @@ export function ConfigAutorizados() {
       vendedorId: a.vendedor ? String(a.vendedor.id) : '',
       filialId: a.filial ? String(a.filial.id) : '',
       observacao: a.observacao || '',
+      testador: a.testador,
     });
 
   return (
@@ -230,6 +233,7 @@ export function ConfigAutorizados() {
             <Celula>
               <strong>{a.nome}</strong>
               {a.codParc ? <div style={{ fontSize: 12, color: cores.textMuted }}>Parceiro {a.codParc}</div> : null}
+              {a.testador ? <div style={{ fontSize: 12, color: cores.warning }}>Testador de orçamento</div> : null}
             </Celula>
             <Celula>{formatarTelefone(a.telefone)}</Celula>
             <Celula>{a.tipo === 'INSTALADOR' ? 'Instalador' : 'Cliente'}</Celula>
@@ -266,6 +270,7 @@ export function ConfigAutorizados() {
             <option value="CLIENTE">Cliente</option>
           </Selecao>
           <Campo rotulo="Código do parceiro no Sankhya (opcional)" inputMode="numeric" value={form.codParc} onChange={(e) => setForm({ ...form, codParc: e.target.value.replace(/\D/g, '') })} />
+          <Marcador rotulo="Testador de orçamento" descricao="Pode fazer orçamentos pelo WhatsApp enquanto a Integração ERP está em modo de teste." checked={form.testador} onChange={(v) => setForm({ ...form, testador: v })} />
           <Selecao rotulo="Vendedor responsável" value={form.vendedorId} onChange={(e) => setForm({ ...form, vendedorId: e.target.value })}>
             <option value="">—</option>
             {(opcoes?.vendedores || []).map((v) => <option key={v.id} value={v.id}>{v.nome}</option>)}

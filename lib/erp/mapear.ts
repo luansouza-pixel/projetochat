@@ -1,4 +1,4 @@
-import { configPadrao, ErroErp, type ConfigErp, type EstoqueFilial, type LeituraSankhya, type ProdutoErp, type TabelaPreco } from './tipos';
+import { configPadrao, ErroErp, ORCAMENTO_PADRAO, type ConfigErp, type ConfigOrcamento, type EstoqueFilial, type LeituraSankhya, type ProdutoErp, type TabelaPreco } from './tipos';
 
 // Funções puras da integração com o ERP: leitura da configuração, limpeza do texto buscado,
 // conversão da resposta (REST ou Sankhya) em ProdutoErp e o texto enviado no WhatsApp.
@@ -132,7 +132,29 @@ export function lerConfig(valor: unknown): ConfigErp {
       sql: cortar(s.sql, 10000, padrao.sankhya.sql),
       leitura: leituras.includes(s.leitura as LeituraSankhya) ? (s.leitura as LeituraSankhya) : 'auto',
       filiais,
+      orcamento: lerOrcamento(s.orcamento),
     },
+  };
+}
+
+/** Código do Sankhya (TOP, CODNAT, CODEMP...): inteiro positivo, senão null */
+const codigoSankhya = (x: unknown): number | null => {
+  const n = typeof x === 'string' && x.trim() ? Number(x) : x;
+  return typeof n === 'number' && Number.isInteger(n) && n > 0 && n < 1e10 ? n : null;
+};
+
+function lerOrcamento(valor: unknown): ConfigOrcamento {
+  const o = (valor && typeof valor === 'object' ? valor : {}) as Record<string, unknown>;
+  const validade = codigoSankhya(o.validadeDias);
+  return {
+    topOrcamento: codigoSankhya(o.topOrcamento),
+    topTeste: codigoSankhya(o.topTeste),
+    modoTeste: typeof o.modoTeste === 'boolean' ? o.modoTeste : ORCAMENTO_PADRAO.modoTeste,
+    tipoNegociacao: codigoSankhya(o.tipoNegociacao),
+    natureza: codigoSankhya(o.natureza),
+    centroResultado: codigoSankhya(o.centroResultado),
+    validadeDias: validade !== null && validade <= 90 ? validade : ORCAMENTO_PADRAO.validadeDias,
+    empresaPadrao: codigoSankhya(o.empresaPadrao),
   };
 }
 

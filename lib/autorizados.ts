@@ -43,6 +43,7 @@ export const camposAutorizado = {
   telefone: true,
   tipo: true,
   codParc: true,
+  testador: true,
   ativo: true,
   ativadoEm: true,
   observacao: true,

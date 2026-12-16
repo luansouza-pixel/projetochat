@@ -14,6 +14,7 @@ export const camposUsuario = {
   email: true,
   ativo: true,
   todasFiliais: true,
+  codVendSankhya: true,
   ultimoAcesso: true,
   criadoEm: true,
   perfil: { select: { id: true, nome: true } },
@@ -67,6 +68,8 @@ export async function lerUsuario(req: NextApiRequest, ctx: Contexto, empresaId: 
     senha,
     perfilId,
     todasFiliais,
+    /** CODVEND no Sankhya; null apaga, ausente mantém */
+    codVendSankhya: inteiroOpcional(b.codVendSankhya, 'Código de vendedor no Sankhya'),
     ativo: booleano(b.ativo),
     filiais,
     departamentos,
