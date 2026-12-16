@@ -49,11 +49,15 @@ export async function arquivoVisivel(ctx: Contexto, id: number): Promise<Arquivo
     include: {
       mensagens: { select: { conversaId: true }, take: 1 },
       mensagensInternas: { select: { remetenteId: true, destinatarioId: true }, take: 1 },
+      orcamentos: { select: { id: true }, take: 1 },
     },
   });
   if (!arquivo) throw naoEncontrado;
-  const { mensagens, mensagensInternas, ...dados } = arquivo;
+  const { mensagens, mensagensInternas, orcamentos, ...dados } = arquivo;
   const eu = ctx.usuario.id;
+
+  // PDF de orçamento: quem vê orçamentos da empresa abre (quem vê a conversa onde ele foi enviado também, abaixo)
+  if (orcamentos.length && pode(ctx, 'orcamentos.ver')) return dados;
 
   if (mensagens.length) {
     // Arquivo de conversa com cliente: só para quem pode ver atendimentos (não basta o chat interno)

@@ -8,6 +8,7 @@ export const PERMISSOES = {
   'atendimento.transferir': { grupo: 'Atendimento', nome: 'Transferir / finalizar conversas de outros' },
   'interno.usar': { grupo: 'Atendimento', nome: 'Usar chat interno da equipe' },
   'contatos.gerenciar': { grupo: 'Atendimento', nome: 'Editar contatos e anotações' },
+  'orcamentos.ver': { grupo: 'Atendimento', nome: 'Ver orçamentos do WhatsApp' },
   'supervisao.ver': { grupo: 'Gestão', nome: 'Painel de supervisão em tempo real' },
   'relatorios.ver': { grupo: 'Gestão', nome: 'Relatórios e BI' },
   'produtos.ver': { grupo: 'Catálogo', nome: 'Consultar produtos e estoque' },
@@ -61,6 +62,7 @@ export const PERFIS_PADRAO: { nome: string; descricao: string; permissoes: Permi
       'supervisao.ver',
       'relatorios.ver',
       'produtos.ver',
+      'orcamentos.ver',
     ],
   },
   {

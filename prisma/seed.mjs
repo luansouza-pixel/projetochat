@@ -24,7 +24,7 @@ const PERFIS_PADRAO = [
   {
     nome: 'Supervisor',
     descricao: 'Acompanha a equipe, vê todas as conversas e relatórios',
-    permissoes: ['atendimento.ver', 'atendimento.responder', 'atendimento.todas', 'atendimento.transferir', 'interno.usar', 'contatos.gerenciar', 'supervisao.ver', 'relatorios.ver', 'produtos.ver'],
+    permissoes: ['atendimento.ver', 'atendimento.responder', 'atendimento.todas', 'atendimento.transferir', 'interno.usar', 'contatos.gerenciar', 'supervisao.ver', 'relatorios.ver', 'produtos.ver', 'orcamentos.ver'],
   },
   {
     nome: 'Operador',

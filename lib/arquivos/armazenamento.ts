@@ -75,7 +75,8 @@ export async function limparArquivos(agora: Date): Promise<{ removidos: number }
   let removidos = 0;
 
   const soltos = await prisma.arquivo.findMany({
-    where: { criadoEm: { lt: new Date(agora.getTime() - DIA_MS) }, mensagens: { none: {} }, mensagensInternas: { none: {} } },
+    // PDF de orçamento fica guardado com o orçamento (reenviado em "Meus orçamentos" e aberto na tela)
+    where: { criadoEm: { lt: new Date(agora.getTime() - DIA_MS) }, mensagens: { none: {} }, mensagensInternas: { none: {} }, orcamentos: { none: {} } },
     select: { id: true, caminho: true },
   });
   for (const a of soltos) {
