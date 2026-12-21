@@ -37,7 +37,7 @@ export default rota({
           return { produtos, tabelas: config.tabelas };
         },
         chave: process.env.GEMINI_API_KEY || undefined,
-        modelo: process.env.GEMINI_MODELO || 'gemini-2.5-flash',
+        modelo: process.env.GEMINI_MODELO || 'gemini-flash-lite-latest',
       });
     },
   },

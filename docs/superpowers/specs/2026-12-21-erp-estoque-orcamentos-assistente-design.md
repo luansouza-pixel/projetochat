@@ -62,7 +62,7 @@ O usuário já tem a conexão com o Sankhya funcionando (em outra pasta) e quer:
 - Os produtos encontrados aparecem também como **cartões** abaixo da resposta: código, nome, disponível e preços. A tabela é a mesma do Estoque.
 - O que vai para o Google: o texto digitado e os dados de produto devolvidos pela ferramenta. Nunca credenciais, telefones ou dados de clientes.
 - Limite de **20 pedidos por minuto por usuário**, em memória.
-- Chave em `GEMINI_API_KEY` (já existe no `.env`); modelo em `GEMINI_MODELO` (padrão `gemini-2.5-flash`). A chave nunca vai ao navegador nem a log.
+- Chave em `GEMINI_API_KEY` (já existe no `.env`); modelo em `GEMINI_MODELO` (padrão `gemini-flash-lite-latest`). A chave nunca vai ao navegador nem a log.
 
 ## Não-objetivos (desta rodada)
 - Ligar o assistente nas conversas do WhatsApp com clientes. Decisão minha:

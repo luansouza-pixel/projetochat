@@ -4,6 +4,7 @@ import { Icones } from '../Icones';
 import { useSessao } from '../Sessao';
 import { useUi } from '../ui';
 import { AreaConversa } from './AreaConversa';
+import { AssistenteProdutos } from './AssistenteProdutos';
 import { ChatInterno } from './ChatInterno';
 import type { ConversaLista, UsuarioResumo } from './tipos';
 
@@ -15,7 +16,17 @@ export function TelaMensagens() {
   const [aba, setAba] = useState<Aba>('ATIVO');
   const [busca, setBusca] = useState('');
   const [buscaAplicada, setBuscaAplicada] = useState('');
-  const [selecionadoId, setSelecionadoId] = useState<number | null>(null);
+  const [selecionadoId, setSelecionadoIdBruto] = useState<number | null>(null);
+  // O assistente é aberto à parte (não tem id de conversa); abrir um fecha o outro
+  const [assistenteAberto, setAssistenteAberto] = useState(false);
+  const setSelecionadoId = (id: number | null) => {
+    setSelecionadoIdBruto(id);
+    if (id !== null) setAssistenteAberto(false);
+  };
+  const abrirAssistente = () => {
+    setSelecionadoIdBruto(null);
+    setAssistenteAberto(true);
+  };
 
   // aplica a busca 400ms depois da última tecla
   useEffect(() => {
@@ -57,8 +68,10 @@ export function TelaMensagens() {
   }
 
   const isInterno = aba === 'INTERNO';
-  const mostrarLista = !isMobile || !selecionadoId;
-  const mostrarChat = !isMobile || Boolean(selecionadoId);
+  const comAssistente = !isInterno && pode('produtos.ver');
+  const aberto = Boolean(selecionadoId) || (comAssistente && assistenteAberto);
+  const mostrarLista = !isMobile || !aberto;
+  const mostrarChat = !isMobile || aberto;
 
   const tabBtnStyle = (nome: Aba): React.CSSProperties => ({
     flex: 1,
@@ -101,6 +114,31 @@ export function TelaMensagens() {
           </div>
 
           <div style={{ flex: 1, overflowY: 'auto' }}>
+            {comAssistente && (
+              <div
+                role="button"
+                tabIndex={0}
+                onClick={abrirAssistente}
+                onKeyDown={(e) => e.key === 'Enter' && abrirAssistente()}
+                style={{
+                  padding: '13px 16px',
+                  borderBottom: `1px solid ${cores.border}`,
+                  borderLeft: assistenteAberto ? `3px solid ${cores.accent}` : '3px solid transparent',
+                  backgroundColor: assistenteAberto ? (temaEscuro ? '#1E293B' : '#EFF6FF') : 'transparent',
+                  cursor: 'pointer',
+                  display: 'flex',
+                  gap: 12,
+                }}
+              >
+                <div style={{ width: 40, height: 40, flexShrink: 0, borderRadius: '50%', backgroundColor: cores.accent, display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#FFF' }}>
+                  {Icones.estoque}
+                </div>
+                <div style={{ flex: 1, overflow: 'hidden' }}>
+                  <div style={{ fontWeight: 600, color: cores.textMain, fontSize: 14, marginBottom: 3 }}>Assistente de produtos</div>
+                  <p style={{ margin: 0, fontSize: 12, color: cores.textMuted, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>Pergunte por código, nome, estoque ou preço</p>
+                </div>
+              </div>
+            )}
             {lista.erro && !isInterno && <p style={{ color: cores.danger, fontSize: 13, padding: 16 }}>{lista.erro}</p>}
             {itens.length === 0 && !lista.carregando && !usuarios.carregando && (
               <p style={{ textAlign: 'center', color: cores.textMuted, marginTop: 40, fontSize: 13 }}>Nenhuma conversa encontrada.</p>
@@ -153,7 +191,9 @@ export function TelaMensagens() {
 
       {mostrarChat && (
         <div style={{ flex: 1, display: 'flex', minWidth: 0 }}>
-          {!selecionadoId ? (
+          {comAssistente && assistenteAberto && !selecionadoId ? (
+            <AssistenteProdutos aoVoltar={() => setAssistenteAberto(false)} />
+          ) : !selecionadoId ? (
             <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', color: cores.textMuted, fontSize: 15, backgroundColor: cores.bgScreen }}>
               Selecione uma conversa para iniciar
             </div>

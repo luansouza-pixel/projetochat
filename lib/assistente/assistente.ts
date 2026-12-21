@@ -73,7 +73,7 @@ export async function responderAssistente(
     for (let volta = 0; volta <= MAX_BUSCAS; volta++) {
       const r = await chamarGemini(
         { systemInstruction: { parts: [{ text: INSTRUCAO }] }, contents, tools: [FERRAMENTA] },
-        { chave: dep.chave, modelo: dep.modelo ?? 'gemini-2.5-flash', fetchImpl: dep.fetchImpl },
+        { chave: dep.chave, modelo: dep.modelo ?? 'gemini-flash-lite-latest', fetchImpl: dep.fetchImpl },
       );
       const conteudo = r?.candidates?.[0]?.content;
       const partes: RespostaGemini[] = Array.isArray(conteudo?.parts) ? conteudo.parts : [];
