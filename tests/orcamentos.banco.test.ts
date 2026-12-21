@@ -1,32 +1,12 @@
-import { createHash } from 'crypto';
 import { beforeEach, expect, test } from 'vitest';
 import { prisma } from '../lib/prisma';
 import handlerOrcamento from '../pages/api/orcamentos/[id]';
 import handlerOrcamentos from '../pages/api/orcamentos/index';
-import { autorizarNumero, chamarRota, criarEmpresaTeste, limparBanco, sessaoAdmin } from './banco';
+import { autorizarNumero, chamarRota, criarEmpresaTeste, limparBanco, sessaoAdmin, sessaoCom } from './banco';
 
 beforeEach(limparBanco);
 
 type Lista = { itens: { id: number; nunota: number | null; status: string; teste: boolean; instalador: string | null; clienteNome: string | null; totalNota: number | null }[]; total: number };
-
-/** Usuário comum com estas permissões; filiais = null → todas */
-async function sessaoCom(empresaId: number, permissoes: string[], filiais: number[] | null = null) {
-  const perfil = await prisma.perfil.create({ data: { empresaId, nome: `p-${Math.random()}`, permissoes } });
-  const usuario = await prisma.usuario.create({
-    data: {
-      empresaId,
-      perfilId: perfil.id,
-      nome: 'Vendedor',
-      email: `u-${Math.random()}@teste.local`,
-      senhaHash: 'x',
-      todasFiliais: filiais === null,
-      filiais: { create: (filiais ?? []).map((filialId) => ({ filialId })) },
-    },
-  });
-  const token = `sessao-${usuario.id}-${Math.random()}`;
-  await prisma.sessao.create({ data: { id: createHash('sha256').update(token).digest('hex'), usuarioId: usuario.id, empresaId, expiraEm: new Date(Date.now() + 3600000) } });
-  return token;
-}
 
 async function cenario() {
   const { empresaId } = await criarEmpresaTeste();

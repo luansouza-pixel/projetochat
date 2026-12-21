@@ -71,6 +71,26 @@ export async function sessaoAdmin(empresaId: number) {
   return { token, usuarioId: usuario.id };
 }
 
+/** Usuário comum com estas permissões; filiais = null → todas */
+export async function sessaoCom(empresaId: number, permissoes: string[], filiais: number[] | null = null) {
+  const perfil = await prisma.perfil.create({ data: { empresaId, nome: `p-${Math.random()}`, permissoes } });
+  const usuario = await prisma.usuario.create({
+    data: {
+      empresaId,
+      perfilId: perfil.id,
+      nome: 'Vendedor',
+      email: `u-${Math.random()}@teste.local`,
+      senhaHash: 'x',
+      todasFiliais: filiais === null,
+      filiais: { create: (filiais ?? []).map((filialId) => ({ filialId })) },
+    },
+  });
+  const token = `sessao-${usuario.id}-${Math.random()}`;
+  await prisma.sessao.create({ data: { id: createHash('sha256').update(token).digest('hex'), usuarioId: usuario.id, empresaId, expiraEm: new Date(Date.now() + 3600000) } });
+  return token;
+}
+
+
 type Rota = (req: NextApiRequest, res: NextApiResponse) => unknown;
 
 /** Chama uma rota de API como o Next faria, com req/res de mentira. Cabeçalhos em minúsculas, como no Node. */

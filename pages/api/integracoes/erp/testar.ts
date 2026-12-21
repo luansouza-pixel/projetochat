@@ -1,5 +1,5 @@
-import { empresaDa, rota } from '../../../../lib/api';
-import { decifrarCredenciais, executarConsulta, mesclarCredenciaisErp, nomesFiliaisErp } from '../../../../lib/erp/consultar';
+import { empresaDa, ErroHttp, rota } from '../../../../lib/api';
+import { decifrarCredenciais, executarConsulta, mesclarCredenciaisErp, nomesFiliaisErp, SO_ADMIN } from '../../../../lib/erp/consultar';
 import { lerConfig, lerTipo } from '../../../../lib/erp/mapear';
 import { diagnosticarSankhya } from '../../../../lib/erp/sankhya';
 import { ErroErp } from '../../../../lib/erp/tipos';
@@ -15,12 +15,21 @@ export default rota({
     executar: async (req, ctx) => {
       const empresaId = empresaDa(ctx);
       const b = (req.body ?? {}) as Record<string, unknown>;
-      const tipo = lerTipo(b.tipo);
-      const config = lerConfig(b.config);
-      const atual = await prisma.integracaoErp.findUnique({ where: { empresaId }, select: { credenciais: true } });
-      const cred = decifrarCredenciais(mesclarCredenciaisErp(atual?.credenciais, b.credenciais));
+      // { salvo: true }: testa a integração gravada (quem não é super admin só pode isso)
+      const salvo = b.salvo === true;
+      if (!salvo && !ctx.usuario.superAdmin) throw new ErroHttp(403, SO_ADMIN);
+      const atual = await prisma.integracaoErp.findUnique({ where: { empresaId }, select: { credenciais: true, tipo: true, config: true } });
+      if (salvo && !atual) throw new ErroHttp(400, 'Integração ERP ainda não configurada.');
+      const tipo = salvo ? atual!.tipo : lerTipo(b.tipo);
+      const config = lerConfig(salvo ? atual!.config : b.config);
+      const cred = decifrarCredenciais(salvo ? atual!.credenciais : mesclarCredenciaisErp(atual?.credenciais, b.credenciais));
       const busca = String(b.busca ?? '').trim();
 
+      // A resposta crua do ERP é para conferir o mapeamento: só o super admin a recebe
+      const semAmostra = <T extends { amostra?: unknown }>(r: T) => {
+        if (!ctx.usuario.superAdmin) delete r.amostra;
+        return r;
+      };
       const inicio = Date.now();
       const marcarTeste = async () => {
         if (atual) await prisma.integracaoErp.update({ where: { empresaId }, data: { ultimoTesteEm: new Date() } });
@@ -38,12 +47,12 @@ export default rota({
           }
         }
         await marcarTeste();
-        return { ...consulta, diagnostico, ms: Date.now() - inicio, tabelas: config.tabelas };
+        return semAmostra({ ...consulta, diagnostico, ms: Date.now() - inicio, tabelas: config.tabelas });
       }
 
       const resultado = await executarConsulta(empresaId, tipo, config, cred, busca);
       await marcarTeste();
-      return { ...resultado, ms: Date.now() - inicio, tabelas: config.tabelas };
+      return semAmostra({ ...resultado, ms: Date.now() - inicio, tabelas: config.tabelas });
     },
   },
 });

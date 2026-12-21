@@ -1,6 +1,7 @@
 import type { Prisma, TipoIntegracaoErp } from '@prisma/client';
 import { cifrar, decifrar } from '../cripto';
 import { prisma } from '../prisma';
+import { erroAmigavel } from './erroAmigavel';
 import { limparBusca, lerConfig } from './mapear';
 import { consultarRest } from './rest';
 import { consultarSankhya } from './sankhya';
@@ -96,17 +97,29 @@ export async function consultarErp(empresaId: number, busca: string, opcoes: { s
   }
 }
 
-/** Configuração da empresa para a tela (sem segredos) */
-export async function integracaoPublica(empresaId: number) {
+/** A conexão com o ERP (credenciais, SQL, códigos) é configurada só pelo administrador da plataforma */
+export const SO_ADMIN = 'Só o administrador da plataforma altera a conexão com o ERP.';
+
+/**
+ * Configuração da empresa para a tela (sem segredos).
+ * completa = super admin: vê a configuração técnica. Os demais recebem só o status e o erro traduzido.
+ */
+export async function integracaoPublica(empresaId: number, completa: boolean) {
   const i = await prisma.integracaoErp.findUnique({ where: { empresaId } });
-  const credenciais = (i?.credenciais ?? {}) as Prisma.JsonObject;
-  return {
+  const status = {
     tipo: i?.tipo ?? 'REST',
     ativo: i?.ativo ?? false,
+    ultimoTesteEm: i?.ultimoTesteEm ?? null,
+    ultimoErroAmigavel: erroAmigavel(i?.ultimoErro ?? null),
+    atualizadoEm: i?.atualizadoEm ?? null,
+  };
+  if (!completa) return { completa: false as const, ...status };
+  const credenciais = (i?.credenciais ?? {}) as Prisma.JsonObject;
+  return {
+    completa: true as const,
+    ...status,
     config: lerConfig(i?.config),
     credenciaisPreenchidas: CHAVES_CREDENCIAIS_ERP.filter((c) => typeof credenciais[c] === 'string' && Boolean(credenciais[c])),
-    ultimoTesteEm: i?.ultimoTesteEm ?? null,
     ultimoErro: i?.ultimoErro ?? null,
-    atualizadoEm: i?.atualizadoEm ?? null,
   };
 }

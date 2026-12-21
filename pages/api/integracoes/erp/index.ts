@@ -1,7 +1,7 @@
 import type { Prisma } from '@prisma/client';
-import { auditar, empresaDa, rota } from '../../../../lib/api';
+import { auditar, empresaDa, ErroHttp, rota } from '../../../../lib/api';
 import { booleano } from '../../../../lib/dados';
-import { integracaoPublica, limparCacheErp, mesclarCredenciaisErp } from '../../../../lib/erp/consultar';
+import { integracaoPublica, limparCacheErp, mesclarCredenciaisErp, SO_ADMIN } from '../../../../lib/erp/consultar';
 import { lerConfig, lerTipo } from '../../../../lib/erp/mapear';
 import { esquecerSessoesSankhya } from '../../../../lib/erp/sankhya';
 import { prisma } from '../../../../lib/prisma';
@@ -9,13 +9,14 @@ import { prisma } from '../../../../lib/prisma';
 export default rota({
   GET: {
     permissao: 'integracoes.gerenciar',
-    executar: async (_req, ctx) => integracaoPublica(empresaDa(ctx)),
+    executar: async (_req, ctx) => integracaoPublica(empresaDa(ctx), ctx.usuario.superAdmin),
   },
 
   // { tipo, ativo, config, credenciais } — credenciais vazias mantêm as gravadas; "-" apaga
   PUT: {
     permissao: 'integracoes.gerenciar',
     executar: async (req, ctx) => {
+      if (!ctx.usuario.superAdmin) throw new ErroHttp(403, SO_ADMIN);
       const empresaId = empresaDa(ctx);
       const b = (req.body ?? {}) as Record<string, unknown>;
       const tipo = lerTipo(b.tipo);
@@ -33,7 +34,7 @@ export default rota({
       limparCacheErp(empresaId);
       esquecerSessoesSankhya(empresaId);
       auditar(req, ctx, 'editar', 'integracaoErp', String(empresaId), { tipo, ativo });
-      return integracaoPublica(empresaId);
+      return integracaoPublica(empresaId, true);
     },
   },
 });
