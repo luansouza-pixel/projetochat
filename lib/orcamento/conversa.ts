@@ -124,7 +124,8 @@ async function entrar(e: EntradaOrcamento & { passo: PassoOrcamento }): Promise<
   const pendente = escolhido
     ? null
     : await prisma.orcamento.findFirst({
-        where: { empresaId: e.empresaId, numeroAutorizadoId: e.autorizado.id, status: { in: ['ERRO', 'ENVIANDO'] } },
+        // conversaId: null = feito pelo painel; o WhatsApp não mexe nele
+        where: { empresaId: e.empresaId, numeroAutorizadoId: e.autorizado.id, status: { in: ['ERRO', 'ENVIANDO'] }, conversaId: { not: null } },
         orderBy: { id: 'desc' },
         include: { _count: { select: { itens: true } } },
       });
@@ -136,7 +137,7 @@ async function entrar(e: EntradaOrcamento & { passo: PassoOrcamento }): Promise<
     };
   }
 
-  const aberto = await carrinhoAberto(e.empresaId, e.autorizado.id);
+  const aberto = await carrinhoAberto(e.empresaId, e.autorizado.id, { soWhatsApp: true });
   if (aberto && aberto.itens.length && !escolhido) {
     const n = aberto.itens.length;
     return {

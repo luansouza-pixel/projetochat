@@ -123,3 +123,15 @@ describe('chamarGemini', () => {
     expect(erro.message).not.toContain(CHAVE);
   });
 });
+
+describe('historicoParaEnvio', () => {
+  test('manda só as 10 últimas mensagens, sem os avisos de erro da tela', async () => {
+    const { historicoParaEnvio } = await import('../lib/assistente/historico');
+    const baloes = Array.from({ length: 40 }, (_, i) => ({ papel: (i % 2 === 0 ? 'usuario' : 'assistente') as 'usuario' | 'assistente', texto: `m${i}`, aviso: i === 37 }));
+    baloes.push({ papel: 'usuario', texto: 'última', aviso: false });
+    const h = historicoParaEnvio(baloes);
+    expect(h).toHaveLength(10);
+    expect(h.at(-1)).toEqual({ papel: 'usuario', texto: 'última' });
+    expect(h.some((m) => m.texto === 'm37')).toBe(false);
+  });
+});

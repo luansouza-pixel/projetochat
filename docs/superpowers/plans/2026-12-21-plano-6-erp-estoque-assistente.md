@@ -23,7 +23,7 @@
 - Node: no PowerShell, `$env:Path="C:\Program Files\nodejs;$env:Path"`; no bash, `export PATH="/c/Program Files/nodejs:$PATH"`.
 - Antes de rodar testes de banco, o banco local (porta 5433) precisa estar no ar. Nunca parar o painel de outra sessão.
 - Ao filtrar a saída de testes por `tail`, usar `set -o pipefail`.
-- Modelo Gemini padrão: `gemini-2.5-flash`, trocável por `GEMINI_MODELO`. Limite do assistente: 20 pedidos por minuto por usuário. Histórico enviado: as últimas 10 mensagens. Até 3 chamadas de ferramenta por pedido.
+- Modelo Gemini padrão: `gemini-flash-lite-latest`, trocável por `GEMINI_MODELO`. Limite do assistente: 20 pedidos por minuto por usuário. Histórico enviado: as últimas 10 mensagens. Até 3 chamadas de ferramenta por pedido.
 
 ## Review Focus
 
@@ -353,7 +353,7 @@ Use `criarEmpresaTeste`, `sessaoAdmin` (super admin) e um usuário comum com per
   - Mensagem: `'Mensagem inválida.'` ou `'Mensagem muito longa (máx. 500 caracteres).'`.
 - Acima do limite: 429 com `'Muitas perguntas seguidas. Espere um minuto.'`.
 - `consultar` = `(b) => consultarErp(empresaDa(ctx), b)` devolvendo `{ produtos, tabelas: config.tabelas }`.
-- `chave = process.env.GEMINI_API_KEY`, `modelo = process.env.GEMINI_MODELO || 'gemini-2.5-flash'`.
+- `chave = process.env.GEMINI_API_KEY`, `modelo = process.env.GEMINI_MODELO || 'gemini-flash-lite-latest'`.
 
 - [ ] **Step 1: Write failing tests**
   - Rota com `GEMINI_API_KEY` vazio no teste e integração REST desligada: devolve 200 com `modo: 'simples'` e o texto amigável do erro de integração desligada.

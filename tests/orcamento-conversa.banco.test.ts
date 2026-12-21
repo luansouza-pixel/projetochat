@@ -9,6 +9,7 @@ import { limparCacheParceiros } from '../lib/erp/parceiro';
 import { esquecerSessoesSankhya } from '../lib/erp/sankhya';
 import { textoOpcoesProduto } from '../lib/fluxo/motor';
 import type { Definicao } from '../lib/fluxo/tipos';
+import { abrirCarrinho, adicionarItem } from '../lib/orcamento/carrinho';
 import { conduzirOrcamento, TEXTOS_ORCAMENTO } from '../lib/orcamento/conversa';
 import { prisma } from '../lib/prisma';
 import { chaveTelefone } from '../lib/telefone';
@@ -318,4 +319,21 @@ test('simulação com subestado adulterado não mexe em orçamento de nenhuma em
   }
   expect(await prisma.orcamento.findUniqueOrThrow({ where: { id: alvo.id } })).toMatchObject({ status: 'RASCUNHO' });
   expect(await prisma.orcamentoItem.count()).toBe(0);
+});
+
+test('carrinho montado pelo painel não é retomado nem cancelado pelo WhatsApp', async () => {
+  const { empresaId, numeroId, receber } = await cenario();
+  const doPainel = await abrirCarrinho({ empresaId, numeroAutorizadoId: numeroId, conversaId: null, codParc: 77 });
+  await adicionarItem(doPainel.id, { codProd: 555, descricao: 'FITA', unidade: 'UN', quantidade: 2 });
+  const comErro = await abrirCarrinho({ empresaId, numeroAutorizadoId: numeroId, conversaId: null, codParc: 77 });
+  await prisma.orcamento.update({ where: { id: comErro.id }, data: { status: 'ERRO' } });
+
+  await receber('oi');
+  await receber('1');
+  // Nem "orçamento em aberto" nem "não foi gravado": começa um carrinho novo do WhatsApp
+  expect((await textos()).at(-1)).not.toMatch(/em aberto|não foi gravado/);
+  const doZap = await prisma.orcamento.findFirstOrThrow({ where: { numeroAutorizadoId: numeroId, conversaId: { not: null } } });
+  expect(doZap.id).not.toBe(doPainel.id);
+  expect((await prisma.orcamento.findUniqueOrThrow({ where: { id: doPainel.id } })).status).toBe('RASCUNHO');
+  expect(await prisma.orcamentoItem.count({ where: { orcamentoId: doPainel.id } })).toBe(1);
 });

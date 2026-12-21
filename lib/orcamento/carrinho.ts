@@ -17,10 +17,13 @@ export class ErroOrcamento extends Error {
 const comItens = { itens: { orderBy: { ordem: 'asc' } } } satisfies Prisma.OrcamentoInclude;
 export type CarrinhoComItens = Prisma.OrcamentoGetPayload<{ include: typeof comItens }>;
 
-/** Rascunho mais recente do número (o carrinho em aberto), ou null */
-export function carrinhoAberto(empresaId: number, numeroAutorizadoId: number): Promise<CarrinhoComItens | null> {
+/**
+ * Rascunho mais recente do número (o carrinho em aberto), ou null.
+ * soWhatsApp: ignora o carrinho montado pelo painel (sem conversa), que o WhatsApp nunca retoma.
+ */
+export function carrinhoAberto(empresaId: number, numeroAutorizadoId: number, opcoes: { soWhatsApp?: boolean } = {}): Promise<CarrinhoComItens | null> {
   return prisma.orcamento.findFirst({
-    where: { empresaId, numeroAutorizadoId, status: 'RASCUNHO' },
+    where: { empresaId, numeroAutorizadoId, status: 'RASCUNHO', ...(opcoes.soWhatsApp ? { conversaId: { not: null } } : {}) },
     orderBy: { id: 'desc' },
     include: comItens,
   });

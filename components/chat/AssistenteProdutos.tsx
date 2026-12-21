@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { historicoParaEnvio } from '../../lib/assistente/historico';
 import { api } from '../../lib/cliente';
 import type { ProdutoErp, TabelaPreco } from '../../lib/erp/tipos';
 import { TabelaProdutos } from '../config/ConfigErp';
@@ -32,9 +33,7 @@ export function AssistenteProdutos({ aoVoltar }: { aoVoltar: () => void }) {
     setTexto('');
     setAguardando(true);
     try {
-      // Avisos de erro não vão ao histórico: são da tela, não da conversa
-      const historico = novos.filter((b) => !b.aviso).map(({ papel, texto }) => ({ papel, texto }));
-      const r = await api<Resposta>('/api/assistente', { corpo: { historico } });
+      const r = await api<Resposta>('/api/assistente', { corpo: { historico: historicoParaEnvio(novos) } });
       setBaloes((atual) => [...atual, { papel: 'assistente', texto: r.texto, produtos: r.produtos, tabelas: r.tabelas, modo: r.modo }]);
     } catch (e) {
       setBaloes((atual) => [...atual, { papel: 'assistente', texto: (e as Error).message, aviso: true }]);
