@@ -25,6 +25,7 @@ export default rota({
         clienteTelefone: o.clienteTelefone,
         totalProdutos: valorDecimal(o.totalProdutos),
         enviadoEm: o.enviadoEm,
+        conversaId: o.conversaId,
         erro: o.erro,
         arquivo: o.arquivo ? resumoArquivo(o.arquivo) : null,
         itens: o.itens.map((i) => ({
