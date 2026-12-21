@@ -49,8 +49,8 @@ export async function situacaoParceiroSankhya(
 }
 
 /** Situação do parceiro pela integração gravada da empresa */
-export async function situacaoParceiro(empresaId: number, codParc: number): Promise<SituacaoParceiro> {
+export async function situacaoParceiro(empresaId: number, codParc: number, opcoes: { semCache?: boolean } = {}): Promise<SituacaoParceiro> {
   const integracao = await prisma.integracaoErp.findUnique({ where: { empresaId } });
   if (!integracao || !integracao.ativo || integracao.tipo !== 'SANKHYA') return 'sem_verificacao';
-  return situacaoParceiroSankhya(empresaId, lerConfig(integracao.config), decifrarCredenciais(integracao.credenciais), codParc);
+  return situacaoParceiroSankhya(empresaId, lerConfig(integracao.config), decifrarCredenciais(integracao.credenciais), codParc, opcoes);
 }
