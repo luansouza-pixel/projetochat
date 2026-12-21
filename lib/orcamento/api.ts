@@ -1,6 +1,7 @@
 import type { Prisma, StatusOrcamento } from '@prisma/client';
 import { empresaDa, ErroHttp } from '../api';
 import type { Contexto } from '../auth';
+import { prisma } from '../prisma';
 
 // Apoio às rotas /api/orcamentos: o que o usuário enxerga (empresa + filiais do número) e os filtros da tela.
 
@@ -34,6 +35,9 @@ export function filtrosDaLista(query: Record<string, unknown>): Prisma.Orcamento
     if (!STATUS.includes(status as StatusOrcamento)) throw new ErroHttp(400, 'Status inválido.');
     filtros.push({ status: status as StatusOrcamento });
   } else filtros.push({ status: { not: 'RASCUNHO' } });
+
+  const cliente = typeof query.cliente === 'string' ? query.cliente.trim().slice(0, 80) : '';
+  if (cliente) filtros.push({ clienteNome: { contains: cliente, mode: 'insensitive' } });
 
   const instalador = typeof query.instalador === 'string' ? query.instalador.trim().slice(0, 80) : '';
   if (instalador) filtros.push({ numeroAutorizado: { nome: { contains: instalador, mode: 'insensitive' } } });
@@ -69,3 +73,22 @@ export function orcamentoResumo(o: Prisma.OrcamentoGetPayload<{ include: { numer
 }
 
 export const valorDecimal = numero;
+
+/** 1º dia do mês corrente, 00:00 no horário de Brasília (UTC−3, sem horário de verão) */
+export function inicioDoMes(agora: Date): Date {
+  const local = new Date(agora.getTime() - 3 * 3600 * 1000);
+  return new Date(Date.UTC(local.getUTCFullYear(), local.getUTCMonth(), 1, 3));
+}
+
+/** Cartões da tela de Orçamentos: o mês corrente, só o que o usuário enxerga */
+export async function resumoDoMes(ctx: Contexto, agora: Date) {
+  const base: Prisma.OrcamentoWhereInput = { AND: [whereOrcamentosVisiveis(ctx), { criadoEm: { gte: inicioDoMes(agora) } }] };
+  const enviado: Prisma.OrcamentoWhereInput = { AND: [base, { status: { in: ['ENVIADO', 'CONVERTIDO'] } }] };
+  const [enviados, comErro, emMontagem, soma] = await Promise.all([
+    prisma.orcamento.count({ where: enviado }),
+    prisma.orcamento.count({ where: { AND: [base, { status: 'ERRO' }] } }),
+    prisma.orcamento.count({ where: { AND: [base, { status: 'RASCUNHO' }] } }),
+    prisma.orcamento.aggregate({ where: enviado, _sum: { totalNota: true } }),
+  ]);
+  return { enviados, comErro, emMontagem, totalEnviado: soma._sum.totalNota?.toNumber() ?? 0 };
+}

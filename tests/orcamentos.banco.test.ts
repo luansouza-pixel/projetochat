@@ -1,10 +1,14 @@
 import { beforeEach, expect, test } from 'vitest';
 import { prisma } from '../lib/prisma';
-import handlerOrcamento from '../pages/api/orcamentos/[id]';
+import { inicioDoMes, resumoDoMes } from '../lib/orcamento/api';
+import { opcoesFila } from '../lib/whatsapp/fila';
+import handlerOrcamento from '../pages/api/orcamentos/[id]/index';
+import handlerReenviar from '../pages/api/orcamentos/[id]/reenviar';
 import handlerOrcamentos from '../pages/api/orcamentos/index';
 import { autorizarNumero, chamarRota, criarEmpresaTeste, limparBanco, sessaoAdmin, sessaoCom } from './banco';
 
 beforeEach(limparBanco);
+opcoesFila.processarAoEnfileirar = false;
 
 type Lista = { itens: { id: number; nunota: number | null; status: string; teste: boolean; instalador: string | null; clienteNome: string | null; totalNota: number | null }[]; total: number };
 
@@ -87,4 +91,74 @@ test('usuário com filial restrita não vê orçamento de número de outra filia
   const daMatriz = await sessaoCom(empresaId, ['orcamentos.ver'], [filiais.matriz]);
   expect((await listar(daMatriz)).corpo.itens.map((o) => o.id)).toEqual([ids.c, ids.a]);
   expect((await chamarRota(handlerOrcamento, { metodo: 'GET', query: { id: String(ids.b) }, token: daMatriz })).status).toBe(404);
+});
+
+test('busca por parte do nome do cliente', async () => {
+  const { token, ids } = await cenario();
+  await prisma.orcamento.update({ where: { id: ids.a }, data: { clienteNome: 'Maria Souza' } });
+  await prisma.orcamento.update({ where: { id: ids.b }, data: { clienteNome: 'João Lima' } });
+  expect((await listar(token, { cliente: 'mar' })).corpo.itens.map((o) => o.id)).toEqual([ids.a]);
+});
+
+test('início do mês no horário de Brasília', () => {
+  expect(inicioDoMes(new Date('2026-12-21T12:00:00Z')).toISOString()).toBe('2026-12-01T03:00:00.000Z');
+  // 1º de janeiro às 01:00 em Brasília ainda é 31/12 em UTC-0... e já é janeiro em Brasília
+  expect(inicioDoMes(new Date('2027-01-01T04:00:00Z')).toISOString()).toBe('2027-01-01T03:00:00.000Z');
+  expect(inicioDoMes(new Date('2027-01-01T02:00:00Z')).toISOString()).toBe('2026-12-01T03:00:00.000Z');
+});
+
+test('resumo do mês conta só o mês corrente e só o que o usuário vê', async () => {
+  const { empresaId, ids, filiais } = await cenario();
+  await prisma.orcamento.update({ where: { id: ids.a }, data: { criadoEm: new Date('2026-11-30T12:00:00Z') } });
+  const agora = new Date('2026-12-21T12:00:00Z');
+  const ctxAdmin = { empresaId, filiais: null } as never;
+  expect(await resumoDoMes(ctxAdmin, agora)).toEqual({ enviados: 1, comErro: 1, emMontagem: 1, totalEnviado: 100 });
+  const ctxMatriz = { empresaId, filiais: [filiais.matriz] } as never;
+  expect(await resumoDoMes(ctxMatriz, agora)).toEqual({ enviados: 0, comErro: 1, emMontagem: 1, totalEnviado: 0 });
+});
+
+async function enviadoComConversa(empresaId: number, orcamentoId: number, comConversa: boolean, comPdf: boolean) {
+  const canal = await prisma.canal.findFirstOrThrow({ where: { empresaId } });
+  const contato = await prisma.contato.create({ data: { empresaId, nome: 'João', telefone: `55119${String(orcamentoId).padStart(8, '0')}` } });
+  const conversa = comConversa ? await prisma.conversa.create({ data: { empresaId, canalId: canal.id, contatoId: contato.id, protocolo: `P-${Math.random()}`, status: 'ATIVO' } }) : null;
+  const arquivo = comPdf
+    ? await prisma.arquivo.create({ data: { empresaId, nome: 'orcamento.pdf', mime: 'application/pdf', tamanho: 10, caminho: `${empresaId}/${Math.random()}` } })
+    : null;
+  await prisma.orcamento.update({ where: { id: orcamentoId }, data: { conversaId: conversa?.id ?? null, arquivoId: arquivo?.id ?? null } });
+  return { conversaId: conversa?.id ?? null, arquivoId: arquivo?.id ?? null };
+}
+
+test('reenviar põe o PDF na fila da conversa do instalador', async () => {
+  const { empresaId, token, ids } = await cenario();
+  const { conversaId, arquivoId } = await enviadoComConversa(empresaId, ids.a, true, true);
+  const r = await chamarRota(handlerReenviar, { metodo: 'POST', query: { id: String(ids.a) }, token });
+  expect(r.status).toBe(200);
+  const msgs = await prisma.mensagem.findMany({ where: { conversaId: conversaId! } });
+  expect(msgs).toHaveLength(1);
+  expect(msgs[0]).toMatchObject({ direcao: 'SAIDA', status: 'PENDENTE', arquivoId, origem: 'OPERADOR' });
+  expect(msgs[0].texto).toBe('Orçamento nº 5001');
+});
+
+test('reenviar sem conversa, sem PDF ou fora de ENVIADO é recusado', async () => {
+  const { empresaId, token, ids } = await cenario();
+  await enviadoComConversa(empresaId, ids.a, false, true);
+  const semConversa = await chamarRota(handlerReenviar, { metodo: 'POST', query: { id: String(ids.a) }, token });
+  expect(semConversa.status).toBe(400);
+  expect((semConversa.corpo as { erro: string }).erro).toBe('Orçamento sem conversa de WhatsApp: não há para quem reenviar.');
+
+  await enviadoComConversa(empresaId, ids.b, true, false);
+  const semPdf = await chamarRota(handlerReenviar, { metodo: 'POST', query: { id: String(ids.b) }, token });
+  expect((semPdf.corpo as { erro: string }).erro).toBe('Orçamento sem PDF.');
+
+  await enviadoComConversa(empresaId, ids.c, true, true);
+  const comErro = await chamarRota(handlerReenviar, { metodo: 'POST', query: { id: String(ids.c) }, token });
+  expect((comErro.corpo as { erro: string }).erro).toBe('Só orçamentos enviados podem ser reenviados.');
+  expect(await prisma.mensagem.count()).toBe(0);
+});
+
+test('reenviar exige também responder conversas', async () => {
+  const { empresaId, ids } = await cenario();
+  await enviadoComConversa(empresaId, ids.a, true, true);
+  const soVer = await sessaoCom(empresaId, ['orcamentos.ver']);
+  expect((await chamarRota(handlerReenviar, { metodo: 'POST', query: { id: String(ids.a) }, token: soVer })).status).toBe(403);
 });
