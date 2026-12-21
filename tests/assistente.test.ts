@@ -1,5 +1,5 @@
 import { describe, expect, test, vi } from 'vitest';
-import { responderAssistente, type MensagemAssistente } from '../lib/assistente/assistente';
+import { responderAssistente, type Consulta, type MensagemAssistente } from '../lib/assistente/assistente';
 import { chamarGemini, ErroGemini } from '../lib/assistente/gemini';
 import { ErroErp, type ProdutoErp, type TabelaPreco } from '../lib/erp/tipos';
 
@@ -71,7 +71,7 @@ describe('responderAssistente', () => {
 
   test('no máximo 3 buscas por pergunta; depois o modo simples', async () => {
     const g = geminiFalso(chamada('a'), chamada('b'), chamada('c'), chamada('d'));
-    const consultar = vi.fn(async (_busca: string) => ({ produtos: [CABO], tabelas: TABELAS }));
+    const consultar = vi.fn<Consulta>(async () => ({ produtos: [CABO], tabelas: TABELAS }));
     const r = await responderAssistente([usuario('cabo')], { consultar, chave: CHAVE, fetchImpl: g.fetchImpl });
     expect(consultar.mock.calls.map((c) => c[0])).toEqual(['a', 'b', 'c', 'cabo']);
     expect(r.modo).toBe('simples');
