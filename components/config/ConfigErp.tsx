@@ -4,15 +4,16 @@ import { configPadrao, SQL_SANKHYA_PADRAO, type ConfigErp as Config, type Config
 import { AreaTexto, Botao, Campo, Celula, Marcador, Mensagem, Painel, Selecao, Selo, Tabela, useUi } from '../ui';
 
 type Tipo = 'SANKHYA' | 'REST';
-type Integracao = {
-  tipo: Tipo;
-  ativo: boolean;
+/** O que todo usuário com acesso à tela recebe */
+type StatusIntegracao = { tipo: Tipo; ativo: boolean; ultimoTesteEm: string | null; ultimoErroAmigavel: string | null; atualizadoEm: string | null };
+/** Só o super admin recebe a configuração técnica */
+type Integracao = StatusIntegracao & {
+  completa: true;
   config: Config;
   credenciaisPreenchidas: string[];
-  ultimoTesteEm: string | null;
   ultimoErro: string | null;
-  atualizadoEm: string | null;
 };
+type RespostaIntegracao = Integracao | (StatusIntegracao & { completa: false });
 type Cred = Record<'token' | 'usuario' | 'senha' | 'cabecalhoValor' | 'appkey' | 'clientId' | 'clientSecret', string>;
 type ItemDiagnostico = { ok: boolean; mensagem: string };
 type Diagnostico = { login: ItemDiagnostico; sql: ItemDiagnostico; servicos: ItemDiagnostico; orcamento: ItemDiagnostico };
@@ -40,11 +41,105 @@ const moeda = (n: number | null | undefined) => (n === null || n === undefined ?
 
 // Configurações → Integração ERP: de onde vêm produto, quantidade disponível e os preços das tabelas.
 export function ConfigErp() {
-  const { dados, erro, recarregar } = useDados<Integracao>('/api/integracoes/erp');
+  const { dados, erro, recarregar } = useDados<RespostaIntegracao>('/api/integracoes/erp');
   if (erro && !dados) return <Mensagem>{erro}</Mensagem>;
   if (!dados) return <Mensagem>Carregando…</Mensagem>;
+  if (!dados.completa) return <StatusErp status={dados} aoTestar={recarregar} />;
   // key: depois de salvar, o formulário recomeça do que ficou gravado
   return <Formulario key={dados.atualizadoEm ?? 'novo'} inicial={dados} aoSalvar={recarregar} />;
+}
+
+/** Situação da integração em linguagem simples (sem nada técnico) */
+function CartaoStatus({ status, original }: { status: StatusIntegracao; original?: string | null }) {
+  const { cores } = useUi();
+  const [rotulo, cor] = !status.ativo ? ['DESLIGADA', cores.textMuted] : status.ultimoErroAmigavel ? ['COM PROBLEMA', cores.danger] : ['CONECTADO', cores.success];
+  return (
+    <div style={{ border: `1px solid ${cores.border}`, borderRadius: 10, padding: 14, marginBottom: 16 }}>
+      <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
+        <Selo cor={cor}>{rotulo}</Selo>
+        <strong style={{ fontSize: 14, color: cores.textMain }}>{status.tipo === 'SANKHYA' ? 'Sankhya' : 'API REST'}</strong>
+        <span style={{ fontSize: 12, color: cores.textMuted }}>
+          {status.ultimoTesteEm ? `Último teste: ${new Date(status.ultimoTesteEm).toLocaleString('pt-BR')}` : 'Ainda não testada'}
+        </span>
+      </div>
+      {status.ativo && status.ultimoErroAmigavel && (
+        <div role="alert" style={{ marginTop: 10, padding: 10, borderRadius: 8, backgroundColor: cores.danger + '14', color: cores.danger, fontSize: 13 }}>
+          {status.ultimoErroAmigavel}
+          {original && original !== status.ultimoErroAmigavel && (
+            <details style={{ marginTop: 6 }}>
+              <summary style={{ cursor: 'pointer', fontSize: 12 }}>Ver mensagem original</summary>
+              <div style={{ fontSize: 12, marginTop: 4, wordBreak: 'break-word' }}>{original}</div>
+            </details>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Linhas do diagnóstico do Sankhya e a contagem de produtos de um teste */
+function ResultadoTeste({ teste, comBusca }: { teste: Teste; comBusca: boolean }) {
+  const { cores } = useUi();
+  return (
+    <>
+      {teste.diagnostico && (
+        <ul aria-label="Diagnóstico do Sankhya" style={{ listStyle: 'none', padding: 0, margin: '0 0 12px', fontSize: 13 }}>
+          {(Object.keys(ROTULOS_DIAGNOSTICO) as (keyof Diagnostico)[]).map((k) => (
+            <li key={k} style={{ display: 'flex', gap: 8, padding: '4px 0', color: cores.textMain }}>
+              <span aria-hidden style={{ color: teste.diagnostico![k].ok ? cores.success : cores.danger, fontWeight: 700 }}>{teste.diagnostico![k].ok ? '✓' : '✗'}</span>
+              <span>
+                <strong>{ROTULOS_DIAGNOSTICO[k]}:</strong> {teste.diagnostico![k].mensagem}
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+      {teste.erro && <div role="alert" style={{ padding: 12, borderRadius: 8, backgroundColor: cores.danger + '14', color: cores.danger, fontSize: 13, marginBottom: 12 }}>{teste.erro}</div>}
+      {(comBusca || !teste.diagnostico) && !teste.erro && (
+        <p style={{ fontSize: 12, color: cores.textMuted, margin: '0 0 8px' }}>
+          {teste.produtos.length} produto(s) em {teste.ms} ms.
+        </p>
+      )}
+    </>
+  );
+}
+
+/** Tela de quem não administra a plataforma: só o status e o teste da conexão gravada */
+function StatusErp({ status, aoTestar }: { status: StatusIntegracao; aoTestar: () => void }) {
+  const { cores } = useUi();
+  const [busca, setBusca] = useState('');
+  const [testando, setTestando] = useState(false);
+  const [teste, setTeste] = useState<Teste | null>(null);
+  const [erroTeste, setErroTeste] = useState<string | null>(null);
+
+  const testar = async () => {
+    setTestando(true);
+    setErroTeste(null);
+    setTeste(null);
+    try {
+      setTeste(await api<Teste>('/api/integracoes/erp/testar', { corpo: { salvo: true, busca } }));
+    } catch (e) {
+      setErroTeste((e as Error).message);
+    } finally {
+      setTestando(false);
+      aoTestar();
+    }
+  };
+
+  return (
+    <Painel titulo="Integração com o ERP" subtitulo="Produto, quantidade disponível e preços consultados ao vivo no ERP.">
+      <CartaoStatus status={status} />
+      <div style={{ display: 'flex', gap: 8, alignItems: 'flex-start', maxWidth: 640 }}>
+        <div style={{ flex: 1 }}>
+          <Campo aria-label="Código ou nome para testar" placeholder="Código ou nome (opcional)" value={busca} onChange={(e) => setBusca(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && testar()} />
+        </div>
+        <Botao variante="secundario" onClick={testar} disabled={testando}>{testando ? 'Testando…' : 'Testar conexão'}</Botao>
+      </div>
+      {erroTeste && <div role="alert" style={{ padding: 12, borderRadius: 8, backgroundColor: cores.danger + '14', color: cores.danger, fontSize: 13, marginBottom: 12 }}>{erroTeste}</div>}
+      {teste && <ResultadoTeste teste={teste} comBusca={Boolean(busca.trim())} />}
+      <p style={{ fontSize: 12, color: cores.textMuted, marginTop: 12 }}>A configuração técnica fica com o administrador da plataforma.</p>
+    </Painel>
+  );
 }
 
 function Formulario({ inicial, aoSalvar }: { inicial: Integracao; aoSalvar: () => void }) {
@@ -140,12 +235,11 @@ function Formulario({ inicial, aoSalvar }: { inicial: Integracao; aoSalvar: () =
       subtitulo="Produto, quantidade disponível e preços consultados ao vivo no ERP. Usada pela tela de Estoque e pelo passo “Consulta de produto” do fluxo."
       acao={<Botao onClick={salvar} disabled={salvando}>{salvando ? 'Salvando…' : 'Salvar'}</Botao>}
     >
-      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', marginBottom: 16 }}>
-        <Selo cor={ativo ? cores.success : cores.textMuted}>{ativo ? 'LIGADA' : 'DESLIGADA'}</Selo>
-        {inicial.ultimoErro && <Selo cor={cores.danger}>Último erro: {inicial.ultimoErro}</Selo>}
-        {inicial.ultimoTesteEm && <span style={{ fontSize: 12, color: cores.textMuted }}>Último teste: {new Date(inicial.ultimoTesteEm).toLocaleString('pt-BR')}</span>}
-      </div>
+      <CartaoStatus status={inicial} original={inicial.ultimoErro} />
 
+      <details style={{ marginBottom: 20, border: `1px solid ${cores.border}`, borderRadius: 10, padding: '10px 14px' }}>
+        <summary style={{ cursor: 'pointer', fontWeight: 600, fontSize: 14, color: cores.textMain }}>Avançado (dados de conexão)</summary>
+        <div style={{ marginTop: 14 }}>
       {secao(
         'Conexão',
         <>
@@ -315,6 +409,9 @@ function Formulario({ inicial, aoSalvar }: { inicial: Integracao; aoSalvar: () =
         </div>,
         'Protege o ERP de consultas repetidas: a mesma busca dentro desse tempo usa a resposta anterior.',
       )}
+          <Botao variante="link" onClick={() => setConfig(configPadrao())}>Voltar todos os parâmetros ao padrão</Botao>
+        </div>
+      </details>
 
       {secao(
         'Testar conexão',
@@ -326,24 +423,9 @@ function Formulario({ inicial, aoSalvar }: { inicial: Integracao; aoSalvar: () =
             <Botao variante="secundario" onClick={testar} disabled={testando || (!busca.trim() && tipo !== 'SANKHYA')}>{testando ? 'Consultando…' : 'Testar'}</Botao>
           </div>
           {erroTeste && <div role="alert" style={{ padding: 12, borderRadius: 8, backgroundColor: cores.danger + '14', color: cores.danger, fontSize: 13, marginBottom: 12 }}>{erroTeste}</div>}
-          {teste?.diagnostico && (
-            <ul aria-label="Diagnóstico do Sankhya" style={{ listStyle: 'none', padding: 0, margin: '0 0 12px', fontSize: 13 }}>
-              {(Object.keys(ROTULOS_DIAGNOSTICO) as (keyof Diagnostico)[]).map((k) => (
-                <li key={k} style={{ display: 'flex', gap: 8, padding: '4px 0', color: cores.textMain }}>
-                  <span aria-hidden style={{ color: teste.diagnostico![k].ok ? cores.success : cores.danger, fontWeight: 700 }}>{teste.diagnostico![k].ok ? '✓' : '✗'}</span>
-                  <span>
-                    <strong>{ROTULOS_DIAGNOSTICO[k]}:</strong> {teste.diagnostico![k].mensagem}
-                  </span>
-                </li>
-              ))}
-            </ul>
-          )}
-          {teste?.erro && <div role="alert" style={{ padding: 12, borderRadius: 8, backgroundColor: cores.danger + '14', color: cores.danger, fontSize: 13, marginBottom: 12 }}>{teste.erro}</div>}
+          {teste && <ResultadoTeste teste={teste} comBusca={Boolean(busca.trim())} />}
           {teste && (busca.trim() || !teste.diagnostico) && !teste.erro && (
             <>
-              <p style={{ fontSize: 12, color: cores.textMuted, margin: '0 0 8px' }}>
-                {teste.produtos.length} produto(s) em {teste.ms} ms.{teste.produtos.length === 0 && ' Confira o texto buscado e o mapeamento.'}
-              </p>
               {teste.produtos.length > 0 && <TabelaProdutos produtos={teste.produtos} tabelas={teste.tabelas} />}
               {teste.amostra !== undefined && (
                 <details style={{ marginTop: 10 }}>
@@ -358,7 +440,6 @@ function Formulario({ inicial, aoSalvar }: { inicial: Integracao; aoSalvar: () =
         </>,
         'Testa o que está na tela, sem precisar salvar. Campos de senha em branco usam o que está salvo.',
       )}
-      <Botao variante="link" onClick={() => setConfig(configPadrao())}>Voltar todos os parâmetros ao padrão</Botao>
     </Painel>
   );
 }
