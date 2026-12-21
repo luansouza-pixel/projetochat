@@ -49,11 +49,14 @@ export function rota(metodos: Partial<Record<Metodo, DefinicaoMetodo>>) {
   };
 }
 
+/** ErroErp e as subclasses (lib/erp/tipos): sem importar lib/erp aqui */
+const ERROS_ERP = new Set(['ErroErp', 'ErroSemPermissao', 'ErroConexaoErp']);
+
 export function responderErro(res: NextApiResponse, erro: unknown) {
   if (res.headersSent) return;
   if (erro instanceof ErroHttp) return res.status(erro.status).json({ erro: erro.message });
   // Falha da integração com o ERP (lib/erp): a mensagem já explica o que conferir
-  if (erro instanceof Error && erro.name === 'ErroErp') return res.status(400).json({ erro: erro.message });
+  if (erro instanceof Error && ERROS_ERP.has(erro.name)) return res.status(400).json({ erro: erro.message });
   if (erro instanceof Prisma.PrismaClientKnownRequestError) {
     if (erro.code === 'P2002') return res.status(409).json({ erro: 'Já existe um registro com esses dados.' });
     if (erro.code === 'P2025') return res.status(404).json({ erro: 'Registro não encontrado.' });
