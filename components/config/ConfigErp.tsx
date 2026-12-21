@@ -444,23 +444,57 @@ function Formulario({ inicial, aoSalvar }: { inicial: Integracao; aoSalvar: () =
   );
 }
 
-export function TabelaProdutos({ produtos, tabelas }: { produtos: ProdutoErp[]; tabelas: TabelaPreco[] }) {
+/**
+ * Tabela de produtos (Estoque, teste do ERP, assistente).
+ * filial: mostra a quantidade daquela filial (código) em "Disponível"; porFilial: uma coluna por filial;
+ * acao: última coluna (ex.: botão "+ Orçamento").
+ */
+export function TabelaProdutos({
+  produtos,
+  tabelas,
+  filial,
+  porFilial,
+  acao,
+}: {
+  produtos: ProdutoErp[];
+  tabelas: TabelaPreco[];
+  filial?: string;
+  porFilial?: boolean;
+  acao?: (p: ProdutoErp) => React.ReactNode;
+}) {
   const { cores } = useUi();
+  const filiais = porFilial ? [...new Map(produtos.flatMap((p) => p.estoquePorFilial ?? []).map((f) => [f.codigo, f.nome])).entries()] : [];
+  const qtd = (n: number | null, unidade: string | null) => (
+    <span style={{ color: n !== null && n <= 0 ? cores.danger : undefined, fontWeight: 600 }}>
+      {n === null ? '—' : n.toLocaleString('pt-BR', { maximumFractionDigits: 3 })}
+      {n !== null && unidade ? ` ${unidade}` : ''}
+    </span>
+  );
+  const disponivel = (p: ProdutoErp) => (filial ? (p.estoquePorFilial?.find((f) => f.codigo === filial)?.quantidade ?? 0) : p.estoque);
   return (
-    <Tabela colunas={[{ titulo: 'Código' }, { titulo: 'Produto' }, { titulo: 'Disponível', alinhar: 'right' }, ...tabelas.map((t) => ({ titulo: t.nome, alinhar: 'right' as const }))]} larguraMinima={520 + tabelas.length * 90}>
+    <Tabela
+      colunas={[
+        { titulo: 'Código' },
+        { titulo: 'Produto' },
+        { titulo: 'Disponível', alinhar: 'right' },
+        ...filiais.map(([, nome]) => ({ titulo: nome, alinhar: 'right' as const })),
+        ...tabelas.map((t) => ({ titulo: t.nome, alinhar: 'right' as const })),
+        ...(acao ? [{ titulo: '' }] : []),
+      ]}
+      larguraMinima={520 + (tabelas.length + filiais.length) * 90 + (acao ? 110 : 0)}
+    >
       {produtos.map((p) => (
         <tr key={p.codigo}>
           <Celula>{p.codigo}</Celula>
           <Celula>{p.nome}</Celula>
-          <Celula alinhar="right">
-            <span style={{ color: p.estoque !== null && p.estoque <= 0 ? cores.danger : undefined, fontWeight: 600 }}>
-              {p.estoque === null ? '—' : p.estoque.toLocaleString('pt-BR', { maximumFractionDigits: 3 })}
-              {p.unidade ? ` ${p.unidade}` : ''}
-            </span>
-          </Celula>
+          <Celula alinhar="right">{qtd(disponivel(p), p.unidade)}</Celula>
+          {filiais.map(([codigo]) => (
+            <Celula key={codigo} alinhar="right">{qtd(p.estoquePorFilial?.find((f) => f.codigo === codigo)?.quantidade ?? 0, null)}</Celula>
+          ))}
           {tabelas.map((t) => (
             <Celula key={t.codigo} alinhar="right">{moeda(p.precos[t.codigo])}</Celula>
           ))}
+          {acao && <Celula>{acao(p)}</Celula>}
         </tr>
       ))}
     </Tabela>
