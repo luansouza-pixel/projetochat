@@ -62,6 +62,15 @@ describe('interpretarMensagem sem IA (modo simples)', () => {
     expect(g.fetchImpl).not.toHaveBeenCalled();
   });
 
+  test.each([
+    ['quero falar com um vendedor', { tipo: 'atendente' }],
+    ['Atendente, por favor!', { tipo: 'atendente' }],
+    ['tem alguma pessoa aí?', { tipo: 'atendente' }],
+    ['quero fazer um orçamento', { tipo: 'orcamento' }],
+    ['orçamento de cabo pp', { tipo: 'buscar', busca: 'cabo pp' }],
+    ['👍', { tipo: 'nao_entendi' }],
+  ])('sem IA: "%s"', async (fala, esperado) => expect(await interpretarMensagem([fala], {})).toEqual(esperado));
+
   test('cota, resposta que não é JSON ou intenção desconhecida', async () => {
     const erro = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const falas = ['Bom dia, tem cabo pp?'];

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buscaParaSql, lerConfig, lerNumero, mapearRest, mapearSankhya, ordenarProdutos, palavrasDaBusca, pegarCaminho, tabelaDoEstado, textoProdutos } from '../lib/erp/mapear';
+import { buscaParaSql, formasDaPalavra, lerConfig, lerNumero, mapearRest, mapearSankhya, ordenarProdutos, palavrasDaBusca, pegarCaminho, tabelaDoEstado, textoProdutos } from '../lib/erp/mapear';
 import { montarRequisicaoRest } from '../lib/erp/rest';
 import { montarSql } from '../lib/erp/sankhya';
 import { configPadrao, ErroErp } from '../lib/erp/tipos';
@@ -226,11 +226,22 @@ describe('tabela de preço pelo estado da filial do cliente', () => {
   });
 });
 
+describe('formasDaPalavra', () => {
+  it.each([
+    ['CABO', ['CABO']],
+    ['2X1.5', ['2X1.5', '2X1,5']],
+    ['4MM', ['4MM', '4,0', '4.0']],
+    ['2X4MM2', ['2X4MM2', '2X4,0', '2X4.0']],
+  ])('%s', (palavra, esperado) => expect(formasDaPalavra(palavra)).toEqual(esperado));
+});
+
 describe('palavrasDaBusca', () => {
   it.each([
     ['cabo de 3 pares', ['CABO', '3', 'PARES']],
     ['Cabo PP 2x1,5', ['CABO', 'PP', '2X1.5']],
-    ['2X1.50mm', ['2X1.50MM']],
+    ['2X1.50mm', ['2X1.50']],
+    ['cabo 2x1,5mm2', ['CABO', '2X1.5']],
+    ['cabo 4mm', ['CABO', '4MM']],
     ['disjuntor 20a', ['DISJUNTOR', '20A']],
     ['câmera, intelbras.', ['CAMERA', 'INTELBRAS']],
     ["fio%' OR _", ['FIO', 'OR']],

@@ -98,18 +98,19 @@ export async function executarFluxo(p: {
   if (inicial.acao?.tipo === 'interpretar') {
     const permissao = permitirMensagem(p.autorizado.id ?? -p.conversaId, p.agora.getTime());
     if (permissao !== 'sim') {
-      if (permissao === 'avisar') await enfileirar({ conversaId: p.conversaId, origem: 'BOT', conteudo: { tipo: 'texto', texto: TEXTO_MUITAS_MENSAGENS } });
+      if (permissao === 'avisar' && (await aindaNoBot(p.conversaId))) await enfileirar({ conversaId: p.conversaId, origem: 'BOT', conteudo: { tipo: 'texto', texto: TEXTO_MUITAS_MENSAGENS } });
       return true;
     }
     const intencao = await interpretarMensagem(inicial.acao.falas, { chave: process.env.GEMINI_API_KEY || undefined, modelo: process.env.GEMINI_MODELO || undefined });
     inicial = continuarAposInterpretacao(fluxo.definicao, inicial.estado, intencao, ctx);
   }
   let r = await comConsulta(fluxo.definicao, inicial, ctx, p.canal.empresaId, uf, parceiro === 'desconhecido');
-  const envios: SaidaOrcamento[] = [...r.saidas];
+  let envios: SaidaOrcamento[] = [...r.saidas];
+  /** Resultado de uma gravação no Sankhya: sai mesmo que a equipe tenha assumido */
+  const daGravacao: SaidaOrcamento[] = [];
 
   // A equipe pode ter assumido enquanto a IA ou o ERP respondia: o bot não fala por cima
-  const passouPeloOrcamento = r.acao?.tipo === 'orcamento';
-  if (passouPeloOrcamento && !(await aindaNoBot(p.conversaId))) return true;
+  if (r.acao?.tipo === 'orcamento' && !(await aindaNoBot(p.conversaId))) return true;
 
   // Passos de orçamento: conduzidos fora do motor; ao terminar, o fluxo segue (pode cair em outro passo de orçamento)
   for (let voltas = 0; r.acao?.tipo === 'orcamento' && voltas < 5; voltas++) {
@@ -130,6 +131,7 @@ export async function executarFluxo(p: {
       agora: p.agora,
     });
     envios.push(...o.saidas);
+    if (o.gravacao) daGravacao.push(...o.saidas);
     // O produto escolhido na consulta só vale para a entrada no orçamento
     if (acao.texto === undefined) delete r.estado.variaveis.produtoEscolhido;
     if (!o.fim) {
@@ -142,8 +144,12 @@ export async function executarFluxo(p: {
 
   // Estado primeiro: se um envio falhar, a próxima mensagem continua do ponto certo
   const noBot = await gravarEstado(p.conversaId, r.estado);
-  // Orçamento já gravado precisa chegar ao cliente (PDF), mesmo que alguém tenha assumido no meio
-  if (!noBot && !passouPeloOrcamento) return true;
+  if (!noBot) {
+    if (!daGravacao.length) return true;
+    envios = daGravacao;
+    // Falha ao gravar: o aviso para conferir no Sankhya fica na conversa de quem assumiu
+    if (r.acao?.tipo === 'transferir' && r.acao.nota) await registrarEventoSistema(p.conversaId, r.acao.nota);
+  }
   for (const envio of envios) {
     const conteudo =
       typeof envio === 'string'

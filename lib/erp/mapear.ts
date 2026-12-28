@@ -62,7 +62,7 @@ const LIGACAO = new Set(['DE', 'DO', 'DA', 'DOS', 'DAS', 'COM', 'PARA', 'E']);
 
 /**
  * Palavras procuradas no nome, cada uma num LIKE próprio (parâmetro, nunca dentro do SQL): "cabo de 2x1,5" → CABO, 2X1.5.
- * Decimal sai sempre com ponto; quem consulta procura também com vírgula (o cadastro mistura "2X1,00MM" e "2X1.50MM").
+ * Decimal sai com ponto e sem "mm" ("1,5mm" precisa achar "1,50MM"); quem consulta procura também com vírgula (o cadastro mistura "2X1,00MM" e "2X1.50MM").
  */
 export function palavrasDaBusca(texto: string): string[] {
   const palavras = limparBusca(texto)
@@ -71,11 +71,18 @@ export function palavrasDaBusca(texto: string): string[] {
     .toUpperCase()
     .replace(/[^A-Z0-9 \-./,]/g, '')
     .split(' ')
-    .map((p) => p.replace(/^[^A-Z0-9]+|[^A-Z0-9]+$/g, '').replace(/(\d),(?=\d)/g, '$1.'))
+    .map((p) => p.replace(/^[^A-Z0-9]+|[^A-Z0-9]+$/g, '').replace(/(\d),(?=\d)/g, '$1.').replace(/(\d\.\d+)MM2?$/, '$1'))
     .filter(Boolean);
   if (!palavras.length) throw new ErroErp('Use letras e números para buscar o produto.');
   const semLigacao = palavras.filter((p) => !LIGACAO.has(p));
   return semLigacao.length ? semLigacao : palavras;
+}
+
+/** Jeitos de escrever a mesma palavra no cadastro: decimal com ponto ou vírgula; "4MM" também como "4,00MM" */
+export function formasDaPalavra(palavra: string): string[] {
+  if (/\d\.\d/.test(palavra)) return [palavra, palavra.replace(/(\d)\.(?=\d)/g, '$1,')];
+  const inteiro = /^(.*\d)MM2?$/.exec(palavra)?.[1];
+  return inteiro ? [palavra, `${inteiro},0`, `${inteiro}.0`] : [palavra];
 }
 
 export function lerTipo(valor: unknown): 'SANKHYA' | 'REST' {

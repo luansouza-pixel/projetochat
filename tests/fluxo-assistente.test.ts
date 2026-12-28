@@ -61,6 +61,10 @@ describe('mensagem livre', () => {
     expect(r.acao).toEqual({ tipo: 'interpretar', falas: ['a2', 'a3', 'a4', 'a5', 'a6'] });
   });
 
+  it('texto enorme é cortado em 500 caracteres', () => {
+    expect(dizer(noPasso(), 'x'.repeat(5000)).acao).toEqual({ tipo: 'interpretar', falas: ['x'.repeat(500)] });
+  });
+
   it('buscar pede a consulta com a tabela do passo', () => {
     const r = entender(dizer(noPasso(), 'tem cabo?').estado, { tipo: 'buscar', busca: 'cabo' });
     expect(r.acao).toEqual({ tipo: 'consultar', busca: 'cabo', tabela: 'PSD' });
@@ -73,6 +77,7 @@ describe('mensagem livre', () => {
     expect(achar(buscando, '10', '20').saidas[0]).toContain('2. 20 - CABO 20');
     const nada = achar(buscando);
     expect(nada.saidas[0]).toContain('Não encontrei');
+    expect(nada.saidas[0]).toContain('*atendente*');
     expect(nada.estado.passo).toBe('ia');
     const fora = continuarAposConsulta(DEF, buscando, { falhou: true }, ctx());
     expect(fora).toMatchObject({ saidas: [TEXTO_CONSULTA_INDISPONIVEL, TEXTO_CHAMANDO_ATENDENTE], acao: PADRAO });
@@ -102,6 +107,7 @@ describe('outras intenções', () => {
   it('atendente: digitado ou entendido pela IA', () => {
     const digitado = dizer(noPasso(), 'Atendente');
     expect(digitado).toMatchObject({ saidas: [TEXTO_CHAMANDO_ATENDENTE], acao: PADRAO });
+    expect(dizer(noPasso(), 'atendente!').acao).toEqual(PADRAO);
     const entendido = entender(dizer(noPasso(), 'quero falar com alguém').estado, { tipo: 'atendente' });
     expect(entendido).toMatchObject({ saidas: [TEXTO_CHAMANDO_ATENDENTE], acao: PADRAO });
     expect(entendido.estado.assistente).toBeUndefined();

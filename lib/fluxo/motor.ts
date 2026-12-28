@@ -10,12 +10,14 @@ export const TEXTO_RESPOSTA_VAZIA = 'Não entendi. Responda com uma mensagem de 
 export const TEXTO_CHAMANDO_ATENDENTE = 'Vou chamar um atendente para te ajudar.';
 export const TEXTO_CONSULTA_INDISPONIVEL = 'O sistema de consulta de produtos está indisponível no momento.';
 export const TEXTO_VOLTAR_MENU = 'Digite *menu* para voltar ao início.';
+export const TEXTO_ATENDENTE_OU_MENU = 'Digite *atendente* para falar com uma pessoa ou *menu* para voltar ao início.';
 export const TEXTO_RODAPE_LISTA = 'Responda com o número ou faça outra busca.';
 export const TEXTO_ASSISTENTE_AJUDA = 'Me diga o código ou o nome do produto que você procura. Para falar com uma pessoa, digite *atendente*.';
 export const TEXTO_ASSISTENTE_NAO_ENTENDI = 'Não entendi. Escreva o código ou o nome do produto, ou digite *atendente* para falar com uma pessoa.';
 export const TEXTO_ASSISTENTE_SO_TEXTO = 'Por enquanto só entendo mensagens escritas. Escreva o código ou o nome do produto.';
 /** Mensagens do cliente guardadas como contexto do assistente */
 const MAX_FALAS = 5;
+const MAX_TEXTO_FALA = 500;
 /** Mídia sem legenda chega como marcador ("[imagem]", "[localização] Obra") */
 const SO_MIDIA = /^\[(imagem|áudio|vídeo|documento|figurinha|localização)\]/;
 const FUSO = 'America/Sao_Paulo';
@@ -232,11 +234,11 @@ export function avancar(definicao: Definicao, estado: EstadoFluxo | null, entrad
     if (!ctx.assistente) return executarDesde(passo.desligado);
     if (!texto || SO_MIDIA.test(texto)) return invalida(TEXTO_ASSISTENTE_SO_TEXTO);
     const limpo = normalizar(texto);
-    if (limpo === 'atendente') return chamarAtendente();
+    if (/^atendente[^a-z0-9]*$/.test(limpo)) return chamarAtendente();
     const numero = /^(?:(?:o|a|n|item|numero|opcao) )?(\d{1,2})$/.exec(limpo)?.[1];
     const escolha = escolherProduto(passo, numero ? Number(numero) : null);
     if (escolha) return escolha;
-    const falas = [...(novo.assistente?.falas ?? []), texto].slice(-MAX_FALAS);
+    const falas = [...(novo.assistente?.falas ?? []), texto.slice(0, MAX_TEXTO_FALA)].slice(-MAX_FALAS);
     novo.assistente = { falas };
     return { estado: novo, saidas, acao: { tipo: 'interpretar', falas } };
   }
@@ -296,7 +298,7 @@ export function continuarAposConsulta(definicao: Definicao, estado: EstadoFluxo,
     return chamarAtendente();
   }
   if (!resultado.encontrou) {
-    saidas.push(`${resultado.texto}\n\n${TEXTO_VOLTAR_MENU}`);
+    saidas.push(`${resultado.texto}\n\n${passo.tipo === 'assistente' ? TEXTO_ATENDENTE_OU_MENU : TEXTO_VOLTAR_MENU}`);
     delete novo.consulta;
     novo.passo = passo.id;
     return { estado: novo, saidas };

@@ -57,7 +57,7 @@ const PRODUTOS: Record<string, unknown[][]> = {
   FITA: [[555, 'FITA ISOLANTE', 'UN', 100, 9.9]],
 };
 
-type Sankhya = { incluirNota: number; falharInclusao: boolean; parceiroErro: boolean };
+type Sankhya = { incluirNota: number; falharInclusao: boolean; parceiroErro: boolean; durante?: 'busca' | 'gravacao' };
 let sankhya: Sankhya;
 
 function sankhyaFalso() {
@@ -72,12 +72,14 @@ function sankhyaFalso() {
     if (String(url).endsWith('/authenticate')) return json({ access_token: 'AT1', expires_in: 300 });
     const corpo = JSON.parse(String(init.body ?? '{}'));
     if (corpo.serviceName === 'DbExplorerSP.executeQuery') {
+      if (sankhya.durante === 'busca') await prisma.conversa.updateMany({ data: { status: 'ATIVO' } });
       const sql = String(corpo.requestBody.sql);
       const chave = Object.keys(PRODUTOS).find((k) => sql.includes(`'%${k}%'`));
       return json({ status: '1', responseBody: { fieldsMetadata: ['CODIGO', 'NOME', 'UNIDADE', 'ESTOQUE', 'PRECO_PSD'].map((name) => ({ name })), rows: chave ? PRODUTOS[chave] : [] } });
     }
     if (corpo.serviceName === 'CACSP.incluirNota') {
       sankhya.incluirNota++;
+      if (sankhya.durante === 'gravacao') await prisma.conversa.updateMany({ data: { status: 'ATIVO' } });
       if (sankhya.falharInclusao) return json({ status: '0', statusMessage: 'Parceiro sem tabela de preço' });
       return json({ status: '1', responseBody: { pk: { NUNOTA: { $: String(5000 + sankhya.incluirNota) } } } });
     }
@@ -170,6 +172,38 @@ test('caminho feliz: monta o carrinho, grava no Sankhya e envia o PDF como docum
   expect(fim[2].texto).toBe('Obrigado!');
   expect((await ultimaConversa()).status).toBe('FINALIZADO');
   expect(sankhya.incluirNota).toBe(1);
+});
+
+test('atendente assume durante a busca no orçamento: o bot não fala por cima', async () => {
+  const { receber } = await cenario();
+  for (const t of ['oi', '1']) await receber(t);
+  const antes = await textos();
+  sankhya.durante = 'busca';
+  await receber('cabo');
+  expect(await textos()).toEqual(antes);
+});
+
+test('atendente assume durante a gravação: o orçamento gravado e o PDF chegam, sem o resto do fluxo', async () => {
+  const { receber } = await cenario();
+  await ateOResumo(receber);
+  const antes = (await saidas()).length;
+  sankhya.durante = 'gravacao';
+  await receber('1');
+  const novas = (await saidas()).slice(antes);
+  expect(novas).toHaveLength(2);
+  expect(novas[0].texto).toContain('Orçamento nº 5001 gravado');
+  expect(novas[1].tipo).toBe('documento');
+  expect((await ultimaConversa()).status).toBe('ATIVO');
+});
+
+test('atendente assume e a gravação falha: a nota interna avisa que pode ter sido gravado', async () => {
+  const { receber } = await cenario();
+  await ateOResumo(receber);
+  sankhya.durante = 'gravacao';
+  sankhya.falharInclusao = true;
+  await receber('1');
+  expect(await notaInterna()).toContain('Pode ter sido gravado');
+  expect((await ultimaConversa()).status).toBe('ATIVO');
 });
 
 test('quantidade inválida repete a pergunta; acima do estoque avisa sem bloquear', async () => {

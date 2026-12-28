@@ -1,6 +1,6 @@
 import { createHash } from 'crypto';
 import { chamarErp, trecho } from './http';
-import { buscaParaSql, lerNumero, mapearSankhya, nomeFilial, ordenarProdutos, palavrasDaBusca } from './mapear';
+import { buscaParaSql, formasDaPalavra, lerNumero, mapearSankhya, nomeFilial, ordenarProdutos, palavrasDaBusca } from './mapear';
 import { ErroErp, ErroSemPermissao, type ConfigErp, type CredenciaisErp, type ProdutoErp, type ResultadoConsulta } from './tipos';
 
 // Conector Sankhya: login (gateway com token + appkey, gateway OAuth ou servidor direto)
@@ -292,10 +292,12 @@ export async function consultarSankhyaServicos(
 ): Promise<ResultadoConsulta> {
   const termo = buscaParaSql(busca);
   const palavras = palavrasDaBusca(busca);
-  // Decimal é procurado com ponto e com vírgula
-  const formas = palavras.map((p) => (/\d\.\d/.test(p) ? [p, p.replace(/(\d)\.(?=\d)/g, '$1,')] : [p]));
+  const formas = palavras.map(formasDaPalavra);
   const likes = formas.flat().map((p) => ({ valor: `%${p}%`, tipo: 'S' }) as const);
-  const noNome = formas.map((f) => (f.length > 1 ? '(UPPER(this.DESCRPROD) LIKE ? OR UPPER(this.DESCRPROD) LIKE ?)' : 'UPPER(this.DESCRPROD) LIKE ?')).join(' AND ');
+  const noNome = formas
+    .map((f) => f.map(() => 'UPPER(this.DESCRPROD) LIKE ?').join(' OR '))
+    .map((f) => (f.includes(' OR ') ? `(${f})` : f))
+    .join(' AND ');
   const numerico = /^\d{1,10}$/.test(termo);
   const { registros, temMais: totalParcial } = await carregarAte(
     MAX_PAGINAS_PRODUTO,

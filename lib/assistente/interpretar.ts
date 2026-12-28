@@ -1,3 +1,4 @@
+import { normalizar } from '../fluxo/motor';
 import type { Intencao } from '../fluxo/tipos';
 import { chamarGemini } from './gemini';
 import { limparBusca } from './limparBusca';
@@ -32,9 +33,20 @@ const FORMATO = {
   },
 };
 
-/** Sem IA: o próprio texto do cliente vira a busca */
+const QUER_PESSOA = /\b(atendente|vendedor|vendedora|humano|pessoa)\b|\bfalar com\b/;
+const PALAVRAS_ORCAMENTO = /(fazer|montar|or[cç]amento|pedido)(?![a-zà-ú])/gi;
+
+/** Sem IA: pedido de pessoa ou de orçamento é reconhecido por palavras; o resto do texto vira a busca */
 function semIa(falas: string[]): Intencao {
-  const busca = limparBusca(falas[falas.length - 1] ?? '').slice(0, MAX_BUSCA);
+  const fala = falas[falas.length - 1] ?? '';
+  const normal = normalizar(fala);
+  if (!/[a-z0-9]/.test(normal)) return { tipo: 'nao_entendi' };
+  if (QUER_PESSOA.test(normal)) return { tipo: 'atendente' };
+  if (/\b(orcamento|pedido)\b/.test(normal)) {
+    const produto = limparBusca(fala.replace(PALAVRAS_ORCAMENTO, ' ')).slice(0, MAX_BUSCA);
+    return produto ? { tipo: 'buscar', busca: produto } : { tipo: 'orcamento' };
+  }
+  const busca = limparBusca(fala).slice(0, MAX_BUSCA);
   return busca ? { tipo: 'buscar', busca } : { tipo: 'saudacao' };
 }
 

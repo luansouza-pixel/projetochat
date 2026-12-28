@@ -70,7 +70,7 @@ export type EntradaOrcamento = {
   simulacao?: boolean;
 };
 
-export type ResultadoOrcamento = { saidas: SaidaOrcamento[]; subestado?: SubestadoOrcamento; fim?: FimOrcamento };
+export type ResultadoOrcamento = { saidas: SaidaOrcamento[]; subestado?: SubestadoOrcamento; fim?: FimOrcamento; /** Tentou gravar no Sankhya: o cliente precisa saber o resultado mesmo que a equipe assuma no meio */ gravacao?: boolean };
 
 const ddmm = (d: Date | null | undefined) => (d ? dataSankhya(d).slice(0, 5) : '');
 const qtdTexto = (q: number, unidade: string | null) => `${formatarQuantidade(q)}${unidade ? ` ${unidade}` : ''}`;
@@ -338,6 +338,7 @@ async function confirmar(e: EntradaOrcamento & { passo: PassoOrcamento }, sub: S
     const gravado = await prisma.orcamento.findUnique({ where: { id }, select: { erro: true } });
     const motivo = gravado?.erro ?? (erro as Error).message;
     return {
+      gravacao: true,
       saidas: [TEXTOS_ORCAMENTO.erroGravar],
       fim: { transferir: `Orçamento #${id} com erro: ${motivo}. Pode ter sido gravado: procure "FutureChat #${id}" no Sankhya antes de refazer.` },
     };
@@ -349,7 +350,7 @@ async function confirmar(e: EntradaOrcamento & { passo: PassoOrcamento }, sub: S
   const arquivoId = o.arquivoId ?? (await gerarPdfDoOrcamento(id, e.autorizado.nome).catch((erro) => (console.error('[orcamento] PDF:', (erro as Error).message), null)));
   if (arquivoId) saidas.push({ documentoArquivoId: arquivoId, legenda: `Orçamento nº ${o.nunota} válido até ${ddmm(o.validoAte)}. Encaminhe ao seu cliente.` });
   else saidas.push(TEXTOS_ORCAMENTO.semPdf);
-  return { saidas, fim: 'proximo' };
+  return { saidas, fim: 'proximo', gravacao: true };
 }
 
 /** Gera o PDF com os valores gravados (os do Sankhya), salva como arquivo da empresa e liga ao orçamento */
