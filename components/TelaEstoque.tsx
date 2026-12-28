@@ -18,7 +18,7 @@ function lerHistorico(chave: string): string[] {
   }
 }
 
-type Resposta = { produtos: ProdutoErp[]; tabelas: TabelaPreco[]; doCache: boolean };
+type Resposta = { produtos: ProdutoErp[]; total: number; totalParcial: boolean; tabelas: TabelaPreco[]; doCache: boolean };
 
 // Consulta ao vivo no ERP para a equipe: código ou nome → quantidade disponível (total ou por filial) e preço em cada tabela.
 // Quem vê orçamentos monta um orçamento em nome de um instalador direto daqui.
@@ -43,7 +43,7 @@ export function TelaEstoque() {
     setBuscando(true);
     setErro(null);
     try {
-      const r = await api<Resposta>(`/api/erp/produtos?busca=${encodeURIComponent(termo)}`);
+      const r = await api<Resposta>(`/api/erp/produtos?lista=completa&busca=${encodeURIComponent(termo)}`);
       setResultado({ ...r, termo });
       const novo = lembrarBusca(historico, termo);
       setHistorico(novo);
@@ -100,6 +100,11 @@ export function TelaEstoque() {
                   </Selecao>
                 </div>
               )}
+              <p style={{ fontSize: 12, color: cores.textMuted, margin: '0 0 8px' }}>
+                {resultado.total > resultado.produtos.length
+                  ? `Mostrando ${resultado.produtos.length} de ${resultado.totalParcial ? 'mais de ' : ''}${resultado.total} produtos, com saldo primeiro. Digite mais do nome para refinar.`
+                  : `${resultado.total} ${resultado.total === 1 ? 'produto encontrado' : 'produtos encontrados'}.`}
+              </p>
               <TabelaProdutos
                 produtos={resultado.produtos}
                 tabelas={resultado.tabelas}

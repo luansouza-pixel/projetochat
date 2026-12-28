@@ -1,6 +1,6 @@
 import { createHash } from 'crypto';
 import { chamarErp, trecho } from './http';
-import { buscaParaSql, lerNumero, mapearSankhya, nomeFilial } from './mapear';
+import { buscaParaSql, lerNumero, mapearSankhya, nomeFilial, ordenarProdutos } from './mapear';
 import { ErroErp, ErroSemPermissao, type ConfigErp, type CredenciaisErp, type ProdutoErp, type ResultadoConsulta } from './tipos';
 
 // Conector Sankhya: login (gateway com token + appkey, gateway OAuth ou servidor direto)
@@ -174,8 +174,13 @@ export function lerRegistros(responseBody: unknown): Record<string, string | nul
 
 export type ParametroSankhya = { valor: string | number; tipo: 'S' | 'I' | 'D' | 'F' };
 
-/** CRUDServiceProvider.loadRecords: valores sempre como parâmetros ("?"), nunca dentro da expressão */
-export async function carregarRegistros(
+type Registro = Record<string, string | null>;
+
+// O loadRecords devolve 50 linhas por página e avisa em hasMoreResult se há mais
+const MAX_PAGINAS = 40;
+const PAGINAS_JUNTAS = 4;
+
+async function carregarPagina(
   empresaId: number,
   config: ConfigErp,
   cred: CredenciaisErp,
@@ -183,7 +188,8 @@ export async function carregarRegistros(
   campos: string[],
   expressao: string,
   parametros: ParametroSankhya[],
-): Promise<Record<string, string | null>[]> {
+  pagina: number,
+): Promise<{ registros: Registro[]; temMais: boolean }> {
   const corpo = await chamarServico(
     empresaId,
     config,
@@ -193,18 +199,57 @@ export async function carregarRegistros(
       dataSet: {
         rootEntity: entidade,
         includePresentationFields: 'N',
-        offsetPage: '0',
+        offsetPage: String(pagina),
         criteria: { expression: { $: expressao }, parameter: parametros.map((p) => ({ $: String(p.valor), type: p.tipo })) },
         entity: { fieldset: { list: campos.join(',') } },
       },
     },
     `a leitura de ${entidade}`,
   );
-  return lerRegistros(corpo);
+  const mais = (corpo as { entities?: { hasMoreResult?: unknown } } | null)?.entities?.hasMoreResult;
+  return { registros: lerRegistros(corpo), temMais: String(mais) === 'true' };
+}
+
+/** Lê as páginas em ordem até acabar ou chegar em maxPaginas (temMais = sobrou registro sem ler) */
+async function carregarAte(maxPaginas: number, ...consulta: Parameters<typeof carregarRegistros>): Promise<{ registros: Registro[]; temMais: boolean }> {
+  const primeira = await carregarPagina(...consulta, 0);
+  const registros = [...primeira.registros];
+  let temMais = primeira.temMais;
+  for (let inicio = 1; temMais && inicio < maxPaginas; inicio += PAGINAS_JUNTAS) {
+    const numeros = Array.from({ length: Math.min(PAGINAS_JUNTAS, maxPaginas - inicio) }, (_, i) => inicio + i);
+    for (const p of await Promise.all(numeros.map((n) => carregarPagina(...consulta, n)))) {
+      if (!temMais) break;
+      registros.push(...p.registros);
+      temMais = p.temMais;
+    }
+  }
+  return { registros, temMais };
+}
+
+/**
+ * CRUDServiceProvider.loadRecords, todas as páginas: valores sempre como parâmetros ("?"), nunca dentro da expressão.
+ * Registros demais viram erro: um saldo somado pela metade seria pior do que nenhum.
+ */
+export async function carregarRegistros(
+  empresaId: number,
+  config: ConfigErp,
+  cred: CredenciaisErp,
+  entidade: string,
+  campos: string[],
+  expressao: string,
+  parametros: ParametroSankhya[],
+): Promise<Registro[]> {
+  const { registros, temMais } = await carregarAte(MAX_PAGINAS, empresaId, config, cred, entidade, campos, expressao, parametros);
+  if (temMais) throw new ErroErp(`O Sankhya devolveu registros demais em ${entidade}. Refine a busca.`);
+  return registros;
 }
 
 const marcadores = (n: number) => Array.from({ length: n }, () => '?').join(', ');
 const hojeSankhya = () => new Intl.DateTimeFormat('pt-BR', { timeZone: 'America/Sao_Paulo', day: '2-digit', month: '2-digit', year: 'numeric' }).format(new Date());
+
+// Busca genérica ("cabo" acha quase mil itens): até 20 páginas de produtos e o saldo deles em lotes de códigos
+const MAX_PAGINAS_PRODUTO = 20;
+const CODIGOS_POR_LOTE = 100;
 
 /** Leitura sem SQL: Produto (ativos), Estoque (estoque − reservado por CODEMP) e preço vigente de cada tabela com CODTAB */
 export async function consultarSankhyaServicos(
@@ -217,7 +262,8 @@ export async function consultarSankhyaServicos(
   const termo = buscaParaSql(busca);
   const like = { valor: `%${termo}%`, tipo: 'S' } as const;
   const numerico = /^\d{1,10}$/.test(termo);
-  const achados = await carregarRegistros(
+  const { registros, temMais: totalParcial } = await carregarAte(
+    MAX_PAGINAS_PRODUTO,
     empresaId,
     config,
     cred,
@@ -226,22 +272,44 @@ export async function consultarSankhyaServicos(
     numerico ? "this.ATIVO = 'S' AND (this.CODPROD = ? OR UPPER(this.DESCRPROD) LIKE ?)" : "this.ATIVO = 'S' AND UPPER(this.DESCRPROD) LIKE ?",
     numerico ? [{ valor: termo, tipo: 'I' }, like] : [like],
   );
-  const base = achados.filter((r) => r.CODPROD).slice(0, config.maxResultados);
-  if (!base.length) return { produtos: [] };
-  const codigos = base.map((r) => r.CODPROD!);
-  const paramCodigos = codigos.map((c) => ({ valor: c, tipo: 'I' }) as const);
+  // Nome que começa com o texto procurado primeiro ("cabo": CABO PP antes de ALICATE ... CABO), depois ordem alfabética
+  const comeca = (r: Registro) => (semAcento(r.DESCRPROD ?? '').startsWith(semAcento(termo)) ? 0 : 1);
+  const achados = [...new Map(registros.filter((r) => r.CODPROD).map((r) => [r.CODPROD!, r])).values()].sort(
+    (a, b) => comeca(a) - comeca(b) || (a.DESCRPROD ?? '').localeCompare(b.DESCRPROD ?? '', 'pt-BR'),
+  );
+  if (!achados.length) return { produtos: [], total: 0 };
 
   // Filiais exibidas: as da configuração; sem nenhuma marcada, as filiais do painel com código numérico
   const exibidas = config.sankhya.filiais.length ? config.sankhya.filiais : Object.keys(nomesFiliais).filter((c) => /^\d{1,6}$/.test(c));
-  const estoques = await carregarRegistros(
-    empresaId,
-    config,
-    cred,
-    'Estoque',
-    ['CODPROD', 'CODEMP', 'ESTOQUE', 'RESERVADO'],
-    `this.CODPROD IN (${marcadores(codigos.length)})${exibidas.length ? ` AND this.CODEMP IN (${marcadores(exibidas.length)})` : ''}`,
-    [...paramCodigos, ...exibidas.map((c) => ({ valor: c, tipo: 'I' }) as const)],
-  );
+  const lerEstoque = (codigos: string[], filtro = '') =>
+    carregarRegistros(
+      empresaId,
+      config,
+      cred,
+      'Estoque',
+      ['CODPROD', 'CODEMP', 'ESTOQUE', 'RESERVADO'],
+      `this.CODPROD IN (${marcadores(codigos.length)})${exibidas.length ? ` AND this.CODEMP IN (${marcadores(exibidas.length)})` : ''}${filtro}`,
+      [...codigos, ...exibidas].map((c) => ({ valor: c, tipo: 'I' }) as const),
+    );
+
+  // Mais achados do que cabem na resposta: descobre quais têm saldo para eles virem primeiro
+  let base = achados;
+  if (achados.length > config.maxResultados) {
+    const saldo = new Map<string, number>();
+    for (let i = 0; i < achados.length; i += CODIGOS_POR_LOTE * PAGINAS_JUNTAS) {
+      const lotes = Array.from({ length: PAGINAS_JUNTAS }, (_, n) => achados.slice(i + n * CODIGOS_POR_LOTE, i + (n + 1) * CODIGOS_POR_LOTE).map((r) => r.CODPROD!)).filter((l) => l.length);
+      for (const linhas of await Promise.all(lotes.map((l) => lerEstoque(l, ' AND this.ESTOQUE > 0 AND (this.RESERVADO IS NULL OR this.ESTOQUE > this.RESERVADO)')))) {
+        for (const e of linhas) if (e.CODPROD) saldo.set(e.CODPROD, (saldo.get(e.CODPROD) ?? 0) + (lerNumero(e.ESTOQUE) ?? 0) - (lerNumero(e.RESERVADO) ?? 0));
+      }
+    }
+    base = ordenarProdutos(achados.map((r) => ({ registro: r, codigo: r.CODPROD!, estoque: saldo.get(r.CODPROD!) ?? 0 })), termo)
+      .slice(0, config.maxResultados)
+      .map((x) => x.registro);
+  }
+  const codigos = base.map((r) => r.CODPROD!);
+  const paramCodigos = codigos.map((c) => ({ valor: c, tipo: 'I' }) as const);
+
+  const estoques = await lerEstoque(codigos);
   const porProduto = new Map<string, Map<string, number>>();
   for (const e of estoques) {
     if (!e.CODPROD || !e.CODEMP) continue;
@@ -284,7 +352,7 @@ export async function consultarSankhyaServicos(
     for (const t of config.tabelas) p.precos[t.codigo] = precos.get(t.codigo)?.get(codigo) ?? null;
     return p;
   });
-  return { produtos, amostra: { servicos: true, primeiroRegistro: base[0] } };
+  return { produtos: ordenarProdutos(produtos, termo), total: achados.length, ...(totalParcial ? { totalParcial } : {}), amostra: { servicos: true, primeiroRegistro: base[0] } };
 }
 
 type CorpoConsulta = { fieldsMetadata?: { name?: string }[]; rows?: unknown[][] } | null;
@@ -373,7 +441,7 @@ export async function diagnosticarSankhya(empresaId: number, config: ConfigErp, 
     return { login: { ok: false, mensagem: mensagemDe(e) }, sql: naoTestado, servicos: { ...naoTestado }, orcamento };
   }
   const sql = await diagnosticarSql(empresaId, config, cred);
-  const servicos = await carregarRegistros(empresaId, config, cred, 'Produto', ['CODPROD'], "this.ATIVO = 'S'", []).then(
+  const servicos = await carregarPagina(empresaId, config, cred, 'Produto', ['CODPROD'], "this.ATIVO = 'S'", [], 0).then(
     () => ({ ok: true, mensagem: 'Serviços de leitura liberados (CRUDServiceProvider.loadRecords).' }),
     (e) => ({ ok: false, mensagem: mensagemDe(e) }),
   );

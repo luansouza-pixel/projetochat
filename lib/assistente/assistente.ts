@@ -8,7 +8,7 @@ import { chamarGemini, type RespostaGemini } from './gemini';
 
 export type MensagemAssistente = { papel: 'usuario' | 'assistente'; texto: string };
 export type RespostaAssistente = { texto: string; produtos: ProdutoErp[]; tabelas: TabelaPreco[]; modo: 'ia' | 'simples' };
-export type Consulta = (busca: string) => Promise<{ produtos: ProdutoErp[]; tabelas: TabelaPreco[] }>;
+export type Consulta = (busca: string) => Promise<{ produtos: ProdutoErp[]; tabelas: TabelaPreco[]; total?: number }>;
 
 export const MAX_HISTORICO = 10;
 const MAX_BUSCAS = 3;
@@ -19,6 +19,7 @@ const INSTRUCAO = [
   'Responda em português do Brasil, de forma curta e direta.',
   'Para qualquer pergunta sobre código, nome, estoque ou preço de produto, use SEMPRE a ferramenta buscar_produtos.',
   'Nunca invente preço, quantidade ou código: use só o que a ferramenta devolver.',
+  'A ferramenta mostra só parte dos itens (com saldo primeiro) quando totalEncontrado é maior que a lista: nesse caso avise e sugira refinar a busca.',
   'Se nada for encontrado, diga isso e sugira buscar pelo código ou por outra parte do nome.',
 ].join(' ');
 
@@ -49,9 +50,9 @@ async function consultarComErro(consultar: Consulta, busca: string) {
 async function modoSimples(historico: MensagemAssistente[], consultar: Consulta): Promise<RespostaAssistente> {
   const termo = [...historico].reverse().find((m) => m.papel === 'usuario')?.texto.trim() ?? '';
   try {
-    const { produtos, tabelas } = await consultarComErro(consultar, termo);
+    const { produtos, tabelas, total = produtos.length } = await consultarComErro(consultar, termo);
     const texto = produtos.length
-      ? `Encontrei ${produtos.length} produto(s) para "${termo}". ${AVISO_SIMPLES}`
+      ? `Encontrei ${total} produto(s) para "${termo}"${total > produtos.length ? `; mostrando ${produtos.length}, com saldo primeiro` : ''}. ${AVISO_SIMPLES}`
       : `Não encontrei produtos para "${termo}". Tente o código ou outra parte do nome. ${AVISO_SIMPLES}`;
     return { texto, produtos, tabelas, modo: 'simples' };
   } catch (e) {
@@ -89,7 +90,7 @@ export async function responderAssistente(
       tabelas = achados.tabelas;
       for (const p of achados.produtos) produtos.set(p.codigo, p);
       contents.push({ role: 'model', parts: partes });
-      contents.push({ role: 'user', parts: [{ functionResponse: { name: 'buscar_produtos', response: { produtos: achados.produtos.map(resumoProduto) } } }] });
+      contents.push({ role: 'user', parts: [{ functionResponse: { name: 'buscar_produtos', response: { totalEncontrado: achados.total ?? achados.produtos.length, produtos: achados.produtos.map(resumoProduto) } } }] });
     }
   } catch (e) {
     if (e instanceof ErroDaConsulta) return { texto: e.message, produtos: [], tabelas: [], modo: 'ia' };

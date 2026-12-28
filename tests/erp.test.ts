@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buscaParaSql, lerConfig, lerNumero, mapearRest, mapearSankhya, pegarCaminho, textoProdutos } from '../lib/erp/mapear';
+import { buscaParaSql, lerConfig, lerNumero, mapearRest, mapearSankhya, ordenarProdutos, pegarCaminho, textoProdutos } from '../lib/erp/mapear';
 import { montarRequisicaoRest } from '../lib/erp/rest';
 import { montarSql } from '../lib/erp/sankhya';
 import { configPadrao, ErroErp } from '../lib/erp/tipos';
@@ -179,5 +179,13 @@ describe('lerConfig: Sankhya (leitura, filiais, CODTAB e orçamento)', () => {
     expect(c.sankhya.leitura).toBe('servicos');
     expect(c.sankhya.filiais).toEqual(['1', '2']);
     expect(lerConfig({ sankhya: { leitura: 'qualquer' } }).sankhya.leitura).toBe('auto');
+  });
+});
+
+describe('ordenarProdutos', () => {
+  it('código exato, com saldo, saldo não informado e sem saldo, mantendo a ordem recebida no empate', () => {
+    const p = (codigo: string, estoque: number | null) => ({ codigo, estoque });
+    const r = ordenarProdutos([p('A', 0), p('B', null), p('C', 3), p('x1', 0), p('D', 9), p('E', -2)], ' X1 ');
+    expect(r.map((x) => x.codigo)).toEqual(['x1', 'C', 'D', 'B', 'A', 'E']);
   });
 });

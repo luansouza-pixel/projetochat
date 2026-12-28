@@ -224,6 +224,13 @@ export function mapearSankhya(colunas: string[], linhas: unknown[][], config: Co
   });
 }
 
+/** Código igual ao procurado primeiro, depois quem tem saldo, saldo não informado e sem saldo; empate mantém a ordem recebida */
+export function ordenarProdutos<T extends { codigo: string; estoque: number | null }>(produtos: T[], busca: string): T[] {
+  const alvo = busca.trim().toUpperCase();
+  const peso = (p: T) => (p.codigo.toUpperCase() === alvo ? 0 : p.estoque === null ? 2 : p.estoque > 0 ? 1 : 3);
+  return [...produtos].sort((a, b) => peso(a) - peso(b));
+}
+
 const moeda = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' });
 const quantidade = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 3 });
 

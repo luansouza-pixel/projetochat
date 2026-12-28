@@ -8,6 +8,7 @@ import { consultarErp } from '../../lib/erp/consultar';
 
 const MAX_ITENS = 30;
 const MAX_TEXTO = 500;
+const LIMITE_PRODUTOS = 10;
 
 function lerHistorico(valor: unknown): MensagemAssistente[] {
   const invalida = new ErroHttp(400, 'Mensagem inválida.');
@@ -33,8 +34,8 @@ export default rota({
       const empresaId = empresaDa(ctx);
       return responderAssistente(historico, {
         consultar: async (busca) => {
-          const { produtos, config } = await consultarErp(empresaId, busca);
-          return { produtos, tabelas: config.tabelas };
+          const { produtos, total, config } = await consultarErp(empresaId, busca, { limite: LIMITE_PRODUTOS });
+          return { produtos, total, tabelas: config.tabelas };
         },
         chave: process.env.GEMINI_API_KEY || undefined,
         modelo: process.env.GEMINI_MODELO || 'gemini-flash-lite-latest',

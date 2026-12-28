@@ -2,13 +2,16 @@ import { empresaDa, rota } from '../../../lib/api';
 import { consultarErp } from '../../../lib/erp/consultar';
 
 // GET ?busca= — consulta ao vivo no ERP (com o cache curto da integração).
-// Usada pela tela de Estoque e pelo simulador do fluxo.
+// A tela de Estoque pede lista=completa; o simulador do fluxo usa o mesmo limite do WhatsApp.
+const LIMITE_TELA = 30;
+
 export default rota({
   GET: {
     permissao: ['produtos.ver', 'config.fluxos', 'integracoes.gerenciar'],
     executar: async (req, ctx) => {
-      const { produtos, config, doCache } = await consultarErp(empresaDa(ctx), String(req.query.busca ?? ''));
-      return { produtos, tabelas: config.tabelas, doCache: Boolean(doCache) };
+      const opcoes = req.query.lista === 'completa' ? { limite: LIMITE_TELA } : {};
+      const { produtos, total, totalParcial, config, doCache } = await consultarErp(empresaDa(ctx), String(req.query.busca ?? ''), opcoes);
+      return { produtos, total: total ?? produtos.length, totalParcial: Boolean(totalParcial), tabelas: config.tabelas, doCache: Boolean(doCache) };
     },
   },
 });

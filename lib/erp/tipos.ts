@@ -75,7 +75,7 @@ export type ConfigErp = {
   tabelas: TabelaPreco[];
   /** Quanto tempo uma consulta fica guardada antes de perguntar ao ERP de novo */
   cacheMinutos: number;
-  /** Máximo de produtos devolvidos por consulta */
+  /** Máximo de produtos por resposta no WhatsApp (as telas do painel pedem mais) */
   maxResultados: number;
   rest: ConfigRest;
   sankhya: ConfigSankhya;
@@ -102,6 +102,10 @@ export type EstoqueFilial = { codigo: string; nome: string; quantidade: number }
 
 export type ResultadoConsulta = {
   produtos: ProdutoErp[];
+  /** Quantos produtos a busca achou, antes de cortar no limite */
+  total?: number;
+  /** A busca passou do teto de leitura: há mais do que total */
+  totalParcial?: boolean;
   /** Amostra crua para conferir o mapeamento na tela (1º item do REST ou colunas/1ª linha do Sankhya) */
   amostra?: unknown;
   /** Veio do cache, sem perguntar ao ERP */

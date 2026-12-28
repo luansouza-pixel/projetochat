@@ -424,3 +424,85 @@ describe('login no servidor direto', () => {
     expect(erro.message).not.toContain('usuario-sankhya');
   });
 });
+
+// ---- Leitura por páginas (50 linhas por vez) e ordem da busca ----
+
+describe('páginas do loadRecords e ordem da busca', () => {
+  const LOGIN_OK = { json: { access_token: 'AT1', expires_in: 300 } };
+  const POR_PAGINA = 50;
+  const paginaDe = (c: Chamada) => Number((JSON.parse(c.corpo) as { requestBody: { dataSet: { offsetPage: string } } }).requestBody.dataSet.offsetPage);
+  const paginado = (c: Chamada, campos: string[], linhas: unknown[][]) => {
+    const p = paginaDe(c);
+    const r = entidades(campos, linhas.slice(p * POR_PAGINA, (p + 1) * POR_PAGINA));
+    Object.assign(r.responseBody.entities, { hasMoreResult: String((p + 1) * POR_PAGINA < linhas.length) });
+    return { json: r };
+  };
+  const nomeDe = (n: number) => `CABO ${String(n).padStart(4, '0')}`;
+
+  /** ERP com produtos 1..n; saldo: [CODPROD, CODEMP, ESTOQUE, RESERVADO] */
+  function erp(n: number, saldo: number[][]) {
+    sankhyaFalso((c) => {
+      if (ehLogin(c)) return LOGIN_OK;
+      if (entidadeDe(c) === 'Produto') return paginado(c, ['CODPROD', 'DESCRPROD', 'CODVOL'], Array.from({ length: n }, (_, i) => [i + 1, nomeDe(i + 1), 'UN']));
+      if (entidadeDe(c) === 'Estoque') {
+        const codigos = new Set(parametros(c));
+        const soComSaldo = /ESTOQUE > /.test(corpoDe(c).requestBody?.dataSet?.criteria?.expression?.$ ?? '');
+        return paginado(c, ['CODPROD', 'CODEMP', 'ESTOQUE', 'RESERVADO'], saldo.filter((s) => codigos.has(String(s[0])) && (!soComSaldo || s[2] > s[3])));
+      }
+      return { json: entidades([], []) };
+    });
+  }
+  function config(maxResultados: number) {
+    const c = configOauth();
+    c.sankhya.leitura = 'servicos';
+    c.maxResultados = maxResultados;
+    return c;
+  }
+
+  it('soma o estoque de todas as páginas, não só das primeiras 50 linhas', async () => {
+    erp(1, Array.from({ length: 120 }, (_, i) => [1, i + 1, 2, 1]));
+    const r = await consultarSankhya(1, config(5), cred, 'cabo');
+    expect(r.produtos[0].estoque).toBe(120);
+    expect(r.produtos[0].estoquePorFilial).toHaveLength(120);
+  });
+
+  it('põe os produtos com saldo primeiro, mesmo os que estão nas últimas páginas, e informa o total', async () => {
+    erp(230, [[228, 1, 9, 0], [3, 1, 4, 4], [120, 1, 7, 2]]);
+    const r = await consultarSankhya(1, config(4), cred, 'cabo');
+    expect(r.produtos.map((p) => [p.codigo, p.estoque])).toEqual([['120', 5], ['228', 9], ['1', 0], ['2', 0]]);
+    expect(r.total).toBe(230);
+    expect(r.totalParcial).toBeFalsy();
+  });
+
+  it('código exato vem antes de tudo, mesmo sem saldo', async () => {
+    erp(60, [[7, 1, 9, 0]]);
+    const r = await consultarSankhya(1, config(2), cred, '55');
+    expect(r.produtos.map((p) => p.codigo)).toEqual(['55', '7']);
+  });
+
+  it('com o mesmo saldo, nome que começa com o texto procurado vem antes', async () => {
+    sankhyaFalso((c) => {
+      if (ehLogin(c)) return LOGIN_OK;
+      if (entidadeDe(c) === 'Produto') return { json: entidades(['CODPROD', 'DESCRPROD', 'CODVOL'], [[1, 'ALICATE CABO LONGO', 'UN'], [2, 'CABO PP', 'UN'], [3, 'CABO FLEX', 'UN']]) };
+      return { json: entidades(['CODPROD', 'CODEMP', 'ESTOQUE', 'RESERVADO'], [[1, 1, 5, 0], [2, 1, 5, 0], [3, 1, 5, 0]]) };
+    });
+    const r = await consultarSankhya(1, config(5), cred, 'cabo');
+    expect(r.produtos.map((p) => p.codigo)).toEqual(['3', '2', '1']);
+  });
+
+  it('busca genérica demais para no teto de 1000 produtos e avisa que o total é parcial', async () => {
+    erp(1200, [[1, 1, 1, 0]]);
+    const r = await consultarSankhya(1, config(5), cred, 'cabo');
+    expect(r.total).toBe(1000);
+    expect(r.totalParcial).toBe(true);
+    expect(Math.max(...chamadas.filter((c) => entidadeDe(c) === 'Produto').map(paginaDe))).toBe(19);
+  });
+
+  it('o "Testar" lê só a primeira página de produtos', async () => {
+    const { diagnosticarSankhya } = await import('../lib/erp/sankhya');
+    erp(5000, []);
+    const d = await diagnosticarSankhya(1, config(5), cred);
+    expect(d.servicos.ok).toBe(true);
+    expect(chamadas.filter((c) => entidadeDe(c) === 'Produto')).toHaveLength(1);
+  });
+});

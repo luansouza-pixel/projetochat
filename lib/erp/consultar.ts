@@ -2,7 +2,7 @@ import type { Prisma, TipoIntegracaoErp } from '@prisma/client';
 import { cifrar, decifrar } from '../cripto';
 import { prisma } from '../prisma';
 import { erroAmigavel } from './erroAmigavel';
-import { limparBusca, lerConfig } from './mapear';
+import { limparBusca, lerConfig, ordenarProdutos } from './mapear';
 import { consultarRest } from './rest';
 import { consultarSankhya } from './sankhya';
 import { CHAVES_CREDENCIAIS_ERP, ErroErp, type ConfigErp, type CredenciaisErp, type ResultadoConsulta } from './tipos';
@@ -65,27 +65,29 @@ export async function executarConsulta(
 ): Promise<ResultadoConsulta> {
   const texto = limparBusca(busca);
   const r = tipo === 'SANKHYA' ? await consultarSankhya(empresaId, config, cred, texto, await nomesFiliaisErp(empresaId)) : await consultarRest(config, cred, texto);
-  return { ...r, produtos: r.produtos.slice(0, config.maxResultados) };
+  return { ...r, total: r.total ?? r.produtos.length, produtos: ordenarProdutos(r.produtos, texto).slice(0, config.maxResultados) };
 }
 
 /**
  * Consulta o ERP configurado da empresa. Lança ErroErp com mensagem para o usuário
  * (integração desligada, ERP fora do ar, mapeamento errado...).
+ * limite: quantos produtos trazer; sem ele vale o máximo configurado para o WhatsApp.
  */
-export async function consultarErp(empresaId: number, busca: string, opcoes: { semCache?: boolean } = {}): Promise<ResultadoConsulta & { config: ConfigErp }> {
+export async function consultarErp(empresaId: number, busca: string, opcoes: { semCache?: boolean; limite?: number } = {}): Promise<ResultadoConsulta & { config: ConfigErp }> {
   const integracao = await prisma.integracaoErp.findUnique({ where: { empresaId } });
   if (!integracao || !integracao.ativo) throw new ErroErp('A integração com o ERP não está ligada (Configurações → Integração ERP).');
   const config = lerConfig(integracao.config);
+  const limite = opcoes.limite ?? config.maxResultados;
   const texto = limparBusca(busca);
 
-  const chave = `${empresaId}:${texto.toUpperCase()}`;
+  const chave = `${empresaId}:${limite}:${texto.toUpperCase()}`;
   const guardado = cache.get(chave);
   if (!opcoes.semCache && guardado && config.cacheMinutos > 0 && Date.now() - guardado.quando < config.cacheMinutos * 60000) {
     return { ...guardado.resultado, doCache: true, config };
   }
 
   try {
-    const resultado = await executarConsulta(empresaId, integracao.tipo, config, decifrarCredenciais(integracao.credenciais), texto);
+    const resultado = await executarConsulta(empresaId, integracao.tipo, { ...config, maxResultados: limite }, decifrarCredenciais(integracao.credenciais), texto);
     if (cache.size >= MAX_CACHE) cache.delete(cache.keys().next().value!);
     cache.set(chave, { quando: Date.now(), resultado });
     if (integracao.ultimoErro) await prisma.integracaoErp.update({ where: { empresaId }, data: { ultimoErro: null } });

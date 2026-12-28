@@ -135,3 +135,12 @@ describe('historicoParaEnvio', () => {
     expect(h.some((m) => m.texto === 'm37')).toBe(false);
   });
 });
+
+test('lista parcial: o modelo recebe o total e o modo simples diz quantos ficaram de fora', async () => {
+  const consultar = async () => ({ produtos: [CABO], tabelas: TABELAS, total: 973 });
+  const g = geminiFalso(chamada('cabo'), texto('Há muitos cabos.'));
+  await responderAssistente([usuario('cabo')], { consultar, chave: CHAVE, fetchImpl: g.fetchImpl });
+  expect(JSON.stringify(g.corpos[1])).toContain('"totalEncontrado":973');
+  const r = await responderAssistente([usuario('cabo')], { consultar });
+  expect(r.texto).toBe('Encontrei 973 produto(s) para "cabo"; mostrando 1, com saldo primeiro. (modo simples: IA indisponível)');
+});

@@ -405,7 +405,7 @@ function Formulario({ inicial, aoSalvar }: { inicial: Integracao; aoSalvar: () =
         'Desempenho',
         <div style={grade}>
           <Campo rotulo="Guardar cada consulta por (minutos, 0 = sempre ao vivo)" type="number" min={0} max={60} value={config.cacheMinutos} onChange={(e) => setConfig((c) => ({ ...c, cacheMinutos: Number(e.target.value) }))} />
-          <Campo rotulo="Máximo de produtos por consulta" type="number" min={1} max={10} value={config.maxResultados} onChange={(e) => setConfig((c) => ({ ...c, maxResultados: Number(e.target.value) }))} />
+          <Campo rotulo="Máximo de produtos por resposta no WhatsApp" type="number" min={1} max={10} value={config.maxResultados} onChange={(e) => setConfig((c) => ({ ...c, maxResultados: Number(e.target.value) }))} />
         </div>,
         'Protege o ERP de consultas repetidas: a mesma busca dentro desse tempo usa a resposta anterior.',
       )}
