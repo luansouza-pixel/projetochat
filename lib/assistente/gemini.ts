@@ -13,13 +13,13 @@ export class ErroGemini extends Error {
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export type RespostaGemini = any;
 
-export async function chamarGemini(corpo: object, opcoes: { chave: string; modelo: string; fetchImpl?: typeof fetch }): Promise<RespostaGemini> {
+export async function chamarGemini(corpo: object, opcoes: { chave: string; modelo: string; fetchImpl?: typeof fetch; tempoLimiteMs?: number }): Promise<RespostaGemini> {
   const f = opcoes.fetchImpl ?? fetch;
   const r = await f(`${BASE}/${encodeURIComponent(opcoes.modelo)}:generateContent`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'x-goog-api-key': opcoes.chave },
     body: JSON.stringify(corpo),
-    signal: AbortSignal.timeout(TEMPO_LIMITE_MS),
+    signal: AbortSignal.timeout(opcoes.tempoLimiteMs ?? TEMPO_LIMITE_MS),
   });
   if (!r.ok) throw new ErroGemini(r.status);
   return r.json();

@@ -75,6 +75,9 @@ export type EstadoFluxo = {
 /** Produto achado numa consulta do bot; detalhe = texto pronto (preço de referência e estoque) */
 export type ProdutoConsulta = { codigo: string; nome: string; unidade: string | null; detalhe: string };
 
+/** O que o cliente quis dizer numa mensagem livre (lib/assistente/interpretar.ts). A IA só classifica: nunca escreve a resposta. */
+export type Intencao = { tipo: 'buscar'; busca: string } | { tipo: 'saudacao' | 'orcamento' | 'atendente' | 'nao_entendi' };
+
 export const TIPOS_PASSO: TipoPasso[] = ['mensagem', 'menu', 'pergunta', 'consulta_produto', 'orcamento', 'meus_orcamentos', 'transferir', 'horario', 'encerrar'];
 /** produto = último texto procurado num passo de consulta */
 export const VARIAVEIS_RESERVADAS = ['nome', 'vendedor', 'produto'];
