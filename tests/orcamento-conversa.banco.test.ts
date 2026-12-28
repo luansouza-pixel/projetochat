@@ -270,7 +270,7 @@ test('Meus orçamentos: "Quero fechar pedido" chama o vendedor com o número do 
 test('simulação nunca grava no Sankhya nem no banco', async () => {
   const { empresaId } = await cenario();
   const passo = DEF.passos.find((p) => p.id === 'orc')!;
-  const autorizado = { id: 0, nome: 'Instalador Teste', codParc: 1, testador: true, filialId: null, vendedorId: null };
+  const autorizado = { id: 0, nome: 'Instalador Teste', codParc: 1, testador: true, filialId: null, vendedorId: null, uf: null };
   const base = { conversaId: 0, empresaId, autorizado, passo: passo as never, variaveis: {}, agora: AGORA, simulacao: true };
   let r = await conduzirOrcamento(base);
   for (const texto of ['cabo', '1', '10', '2', 'Maria', 'pular', '1']) r = await conduzirOrcamento({ ...base, texto, subestado: r.subestado });
@@ -312,7 +312,7 @@ test('simulação com subestado adulterado não mexe em orçamento de nenhuma em
   const { empresaId: outra } = await criarEmpresaTeste();
   const alvo = await prisma.orcamento.create({ data: { empresaId: outra, status: 'RASCUNHO' } });
   const passo = DEF.passos.find((p) => p.id === 'orc')!;
-  const autorizado = { id: numeroId, nome: 'Instalador Teste', codParc: 1, testador: true, filialId: null, vendedorId: null };
+  const autorizado = { id: numeroId, nome: 'Instalador Teste', codParc: 1, testador: true, filialId: null, vendedorId: null, uf: null };
   const base = { conversaId: 0, empresaId, autorizado, passo: passo as never, variaveis: {}, agora: AGORA, simulacao: true };
   for (const subestado of [{ etapa: 'retomar', orcamentoId: alvo.id }, { etapa: 'quantidade', orcamentoId: alvo.id, produto: { codigo: '1', nome: 'X', unidade: null, estoque: null, detalhe: '' } }, { etapa: 'mais' }]) {
     for (const texto of ['2', '4', '10']) await conduzirOrcamento({ ...base, texto, subestado });
@@ -336,4 +336,27 @@ test('carrinho montado pelo painel não é retomado nem cancelado pelo WhatsApp'
   expect(doZap.id).not.toBe(doPainel.id);
   expect((await prisma.orcamento.findUniqueOrThrow({ where: { id: doPainel.id } })).status).toBe('RASCUNHO');
   expect(await prisma.orcamentoItem.count({ where: { orcamentoId: doPainel.id } })).toBe(1);
+});
+
+test('orçamento mostra o preço de referência do estado da filial; sem filial, manda consultar o vendedor', async () => {
+  const { empresaId } = await criarEmpresaTeste();
+  limparCacheErp(empresaId);
+  esquecerSessoesSankhya(empresaId);
+  await prisma.integracaoErp.create({
+    data: {
+      empresaId,
+      tipo: 'SANKHYA',
+      ativo: true,
+      config: { tabelas: [{ codigo: 'PSD', nome: 'PSD MT', uf: 'MT' }, { codigo: 'PSD_PA', nome: 'PSD PA', uf: 'PA', variacaoDe: 'PSD' }], sankhya: { modo: 'oauth' } },
+      credenciais: { token: cifrar('xtoken'), clientId: cifrar('cid'), clientSecret: cifrar('seg') },
+    },
+  });
+  const buscar = async (uf: string | null) => {
+    const base = { conversaId: 0, empresaId, autorizado: { id: 0, nome: 'T', codParc: null, testador: true, filialId: null, vendedorId: null, uf }, passo: DEF.passos[1] as never, variaveis: {}, agora: AGORA, simulacao: true };
+    const entrou = await conduzirOrcamento(base);
+    return String((await conduzirOrcamento({ ...base, texto: '10234', subestado: entrou.subestado })).saidas[0]);
+  };
+  expect(await buscar('MT')).toContain('(PSD MT): R$ 189,90');
+  expect(await buscar('PA')).toContain('(PSD PA): sem preço nesta tabela');
+  expect(await buscar(null)).toContain('Preço: consulte seu vendedor');
 });

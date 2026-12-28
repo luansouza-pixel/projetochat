@@ -2,7 +2,7 @@ import { empresaDa, ErroHttp, rota } from '../../../lib/api';
 import type { PassoMeusOrcamentos, PassoOrcamento } from '../../../lib/fluxo/tipos';
 import { conduzirOrcamento } from '../../../lib/orcamento/conversa';
 
-// POST { passo, texto?, variaveis, subestado } — passo de orçamento no simulador do editor de fluxo.
+// POST { passo, texto?, variaveis, subestado, uf? } — passo de orçamento no simulador do editor de fluxo.
 // simulacao: true → nada é gravado (nem no banco nem no Sankhya); só a busca de produtos consulta o ERP de verdade.
 export default rota({
   POST: {
@@ -15,7 +15,7 @@ export default rota({
       const r = await conduzirOrcamento({
         conversaId: 0,
         empresaId: empresaDa(ctx),
-        autorizado: { id: 0, nome: 'Instalador Teste', codParc: null, testador: true, filialId: null, vendedorId: null },
+        autorizado: { id: 0, nome: 'Instalador Teste', codParc: null, testador: true, filialId: null, vendedorId: null, uf: typeof b.uf === 'string' ? b.uf : null },
         passo,
         texto: typeof b.texto === 'string' ? b.texto : undefined,
         variaveis,

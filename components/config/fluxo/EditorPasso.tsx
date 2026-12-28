@@ -2,6 +2,7 @@ import React from 'react';
 import { useDados } from '../../../lib/cliente';
 import { NOMES_TIPO, novaOpcao } from '../../../lib/fluxo/edicao';
 import { textoDoMenu } from '../../../lib/fluxo/motor';
+import type { TabelaPreco } from '../../../lib/erp/tipos';
 import type { DestinoTransferencia, Passo } from '../../../lib/fluxo/tipos';
 import { AreaTexto, Botao, Campo, Selecao, useUi } from '../../ui';
 import type { Departamento } from './ConfigFluxo';
@@ -37,7 +38,7 @@ function lerDestino(valor: string): DestinoTransferencia {
 // Coluna do meio: campos do passo selecionado, conforme o tipo.
 export function EditorPasso({ passo, passos, departamentos, aoMudar }: Props) {
   const { cores } = useUi();
-  const { dados: erp } = useDados<{ ativo: boolean; configurada: boolean; tabelas: { codigo: string; nome: string }[] }>(passo.tipo === 'consulta_produto' || passo.tipo === 'orcamento' ? '/api/erp/tabelas' : null);
+  const { dados: erp } = useDados<{ ativo: boolean; configurada: boolean; tabelas: TabelaPreco[] }>(passo.tipo === 'consulta_produto' || passo.tipo === 'orcamento' ? '/api/erp/tabelas' : null);
   const variaveis = passos.flatMap((p) => (p.tipo === 'pergunta' && p.variavel ? [`{${p.variavel}}`] : []));
   const dica = `Pode usar {nome} (nome do cadastro), {vendedor} (vendedor do cadastro)${variaveis.length ? ` e as respostas: ${variaveis.join(', ')}` : ''}.`;
 
@@ -56,9 +57,10 @@ export function EditorPasso({ passo, passos, departamentos, aoMudar }: Props) {
   const seletorTabela = (valor: string, mudar: (tabela: string) => void, rotulo = 'Preço mostrado (tabela do ERP)') => (
     <Selecao rotulo={rotulo} value={valor} onChange={(e) => mudar(e.target.value)}>
       {erp && !erp.tabelas.some((t) => t.codigo === valor) && <option value={valor}>{valor} (não existe na integração)</option>}
-      {(erp?.tabelas ?? [{ codigo: valor, nome: valor }]).map((t) => (
+      {/* Versões por estado aparecem juntas: o bot escolhe pela filial do cliente */}
+      {(erp?.tabelas ?? [{ codigo: valor, nome: valor } as TabelaPreco]).filter((t) => !t.variacaoDe || t.codigo === valor).map((t, _, lista) => (
         <option key={t.codigo} value={t.codigo}>
-          {t.nome}
+          {[t, ...(erp?.tabelas ?? []).filter((v) => v.variacaoDe === t.codigo && !lista.includes(v))].map((v) => v.nome).join(' / ')}
         </option>
       ))}
     </Selecao>

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buscaParaSql, lerConfig, lerNumero, mapearRest, mapearSankhya, ordenarProdutos, pegarCaminho, textoProdutos } from '../lib/erp/mapear';
+import { buscaParaSql, lerConfig, lerNumero, mapearRest, mapearSankhya, ordenarProdutos, pegarCaminho, tabelaDoEstado, textoProdutos } from '../lib/erp/mapear';
 import { montarRequisicaoRest } from '../lib/erp/rest';
 import { montarSql } from '../lib/erp/sankhya';
 import { configPadrao, ErroErp } from '../lib/erp/tipos';
@@ -187,5 +187,41 @@ describe('ordenarProdutos', () => {
     const p = (codigo: string, estoque: number | null) => ({ codigo, estoque });
     const r = ordenarProdutos([p('A', 0), p('B', null), p('C', 3), p('x1', 0), p('D', 9), p('E', -2)], ' X1 ');
     expect(r.map((x) => x.codigo)).toEqual(['x1', 'C', 'D', 'B', 'A', 'E']);
+  });
+});
+
+describe('tabela de preço pelo estado da filial do cliente', () => {
+  const MT = { codigo: 'PSD', nome: 'PSD MT', uf: 'MT' };
+  const PA = { codigo: 'PSD_PA', nome: 'PSD PA', uf: 'PA', variacaoDe: 'PSD' };
+  const OUTRA = { codigo: 'P30', nome: '30 MT', uf: 'MT' };
+
+  it('usa a versão do estado; sem estado ou estado sem tabela: nenhuma', () => {
+    const t = [MT, OUTRA, PA];
+    expect(tabelaDoEstado(t, 'PSD', 'MT')).toBe(MT);
+    expect(tabelaDoEstado(t, 'PSD', ' pa ')).toBe(PA);
+    expect(tabelaDoEstado(t, 'PSD_PA', 'MT')).toBe(MT);
+    expect(tabelaDoEstado(t, 'PSD', null)).toBeNull();
+    expect(tabelaDoEstado(t, 'PSD', 'SP')).toBeNull();
+    expect(tabelaDoEstado(t, 'P30', 'PA')).toBeNull();
+  });
+
+  it('empresa que não separa por estado continua como antes', () => {
+    const t = [{ codigo: 'A', nome: 'A' }, { codigo: 'B', nome: 'B' }];
+    expect(tabelaDoEstado(t, 'B', null)?.codigo).toBe('B');
+    expect(tabelaDoEstado(t, 'NAO_EXISTE', 'PA')?.codigo).toBe('A');
+  });
+
+  it('sem tabela: mostra o estoque e manda consultar o vendedor, sem nenhum preço', () => {
+    const texto = textoProdutos([{ codigo: '101', nome: 'Cabo', unidade: 'RL', estoque: 35, precos: { PSD: 189.9 }, estoquePorFilial: [] }], null, 'cabo');
+    expect(texto).toContain('Preço: consulte seu vendedor');
+    expect(texto).toContain('Disponível: 35 RL');
+    expect(texto).not.toContain('189');
+  });
+
+  it('configuração guarda estado e versão, e recusa versão de tabela que não existe', () => {
+    expect(lerConfig({ tabelas: [{ ...MT, uf: 'mt' }, PA] }).tabelas).toEqual([MT, PA]);
+    expect(() => lerConfig({ tabelas: [{ ...PA, variacaoDe: 'SUMIU' }] })).toThrow(ErroErp);
+    expect(() => lerConfig({ tabelas: [{ ...MT, variacaoDe: 'PSD_PA' }, PA] })).toThrow(ErroErp);
+    expect(() => lerConfig({ tabelas: [{ ...MT, uf: 'M1' }] })).toThrow(ErroErp);
   });
 });

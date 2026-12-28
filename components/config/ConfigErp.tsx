@@ -212,7 +212,10 @@ function Formulario({ inicial, aoSalvar }: { inicial: Integracao; aoSalvar: () =
 
   const mudarTabela = (i: number, parcial: Partial<TabelaPreco>) =>
     setConfig((c) => {
-      const tabelas = c.tabelas.map((t, j) => (j === i ? { ...t, ...parcial } : t));
+      const antigo = c.tabelas[i].codigo;
+      const tabelas = c.tabelas.map((t, j) =>
+        j === i ? { ...t, ...parcial } : parcial.codigo !== undefined && t.variacaoDe === antigo ? { ...t, variacaoDe: parcial.codigo } : t,
+      );
       // O caminho do preço acompanha o código da tabela
       const precos: Record<string, string> = {};
       tabelas.forEach((t, j) => (precos[t.codigo] = c.rest.precos[c.tabelas[j]?.codigo] ?? ''));
@@ -375,17 +378,24 @@ function Formulario({ inicial, aoSalvar }: { inicial: Integracao; aoSalvar: () =
         'Tabelas de preço',
         <>
           {config.tabelas.map((t, i) => (
-            <div key={i} style={{ display: 'grid', gridTemplateColumns: tipo === 'SANKHYA' ? '120px minmax(0, 1fr) 110px 32px' : '140px minmax(0, 1fr) 32px', gap: 10, alignItems: 'start' }}>
+            <div key={i} style={{ display: 'grid', gridTemplateColumns: tipo === 'SANKHYA' ? '120px minmax(0, 1fr) 90px 60px 150px 32px' : '140px minmax(0, 1fr) 60px 150px 32px', gap: 10, alignItems: 'start' }}>
               <Campo aria-label={`Código da tabela ${i + 1}`} placeholder="Código" maxLength={20} value={t.codigo} onChange={(e) => mudarTabela(i, { codigo: e.target.value.toUpperCase().replace(/[^A-Z0-9_]/g, '') })} style={mono} />
               <Campo aria-label={`Nome da tabela ${i + 1}`} placeholder="Nome exibido" maxLength={40} value={t.nome} onChange={(e) => mudarTabela(i, { nome: e.target.value })} />
               {tipo === 'SANKHYA' && (
                 <Campo aria-label={`Código no Sankhya (CODTAB) da tabela ${i + 1}`} placeholder="CODTAB" inputMode="numeric" value={t.codTab ?? ''} onChange={(e) => mudarTabela(i, { codTab: numeroOuNulo(e.target.value) ?? undefined })} style={mono} />
               )}
+              <Campo aria-label={`Estado da tabela ${i + 1}`} placeholder="UF" maxLength={2} value={t.uf ?? ''} onChange={(e) => mudarTabela(i, { uf: e.target.value.toUpperCase().replace(/[^A-Z]/g, '') || undefined })} />
+              <Selecao aria-label={`Tabela principal da tabela ${i + 1}`} value={t.variacaoDe ?? ''} onChange={(e) => mudarTabela(i, { variacaoDe: e.target.value || undefined })}>
+                <option value="">Principal</option>
+                {config.tabelas.filter((x, j) => j !== i && (!x.variacaoDe || x.codigo === t.variacaoDe)).map((x) => (
+                  <option key={x.codigo} value={x.codigo}>Versão de {x.codigo}</option>
+                ))}
+              </Selecao>
               <button
                 type="button"
                 aria-label={`Remover a tabela ${t.nome || i + 1}`}
                 disabled={config.tabelas.length <= 1}
-                onClick={() => setConfig((c) => ({ ...c, tabelas: c.tabelas.filter((_, j) => j !== i) }))}
+                onClick={() => setConfig((c) => ({ ...c, tabelas: c.tabelas.filter((_, j) => j !== i).map((x) => (x.variacaoDe === t.codigo ? { ...x, variacaoDe: undefined } : x)) }))}
                 style={{ marginTop: 6, height: 30, border: 'none', background: 'none', color: cores.danger, cursor: 'pointer', opacity: config.tabelas.length <= 1 ? 0.3 : 1 }}
               >
                 ✕
@@ -397,8 +407,8 @@ function Formulario({ inicial, aoSalvar }: { inicial: Integracao; aoSalvar: () =
           )}
         </>,
         tipo === 'SANKHYA'
-          ? 'O código é usado no SQL (PRECO_<código>) e no passo do fluxo; o nome é o que o cliente vê; CODTAB é a tabela no Sankhya, usada na leitura sem SQL.'
-          : 'O código é usado no SQL (PRECO_<código>) e no passo do fluxo; o nome é o que o cliente vê.',
+          ? 'O código é usado no SQL (PRECO_<código>) e no passo do fluxo; o nome é o que o cliente vê; CODTAB é a tabela no Sankhya, usada na leitura sem SQL. Com UF, o WhatsApp mostra a tabela do estado da filial do cliente: a do outro estado é “Versão de” a principal.'
+          : 'O código é usado no SQL (PRECO_<código>) e no passo do fluxo; o nome é o que o cliente vê. Com UF, o WhatsApp mostra a tabela do estado da filial do cliente: a do outro estado é “Versão de” a principal.',
       )}
 
       {secao(
@@ -463,7 +473,7 @@ export function TabelaProdutos({
   acao?: (p: ProdutoErp) => React.ReactNode;
 }) {
   const { cores } = useUi();
-  const filiais = porFilial ? [...new Map(produtos.flatMap((p) => p.estoquePorFilial ?? []).map((f) => [f.codigo, f.nome])).entries()] : [];
+  const filiais = porFilial ? [...new Map(produtos.flatMap((p) => p.estoquePorFilial ?? []).map((f) => [f.codigo, f.nome])).entries()].sort((a, b) => Number(a[0]) - Number(b[0])) : [];
   const qtd = (n: number | null, unidade: string | null) => (
     <span style={{ color: n !== null && n <= 0 ? cores.danger : undefined, fontWeight: 600 }}>
       {n === null ? '—' : n.toLocaleString('pt-BR', { maximumFractionDigits: 3 })}

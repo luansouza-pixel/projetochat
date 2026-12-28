@@ -78,6 +78,10 @@ export function lerConfig(valor: unknown): ConfigErp {
         const tabela: TabelaPreco = { codigo: String(t.codigo ?? '').trim().toUpperCase(), nome: String(t.nome ?? '').trim().slice(0, 40) };
         const codTab = Number(t.codTab);
         if (Number.isInteger(codTab) && codTab > 0) tabela.codTab = codTab;
+        const uf = String(t.uf ?? '').trim().toUpperCase();
+        if (uf) tabela.uf = uf;
+        const variacaoDe = String(t.variacaoDe ?? '').trim().toUpperCase();
+        if (variacaoDe) tabela.variacaoDe = variacaoDe;
         return tabela;
       });
     if (!tabelas.length) throw new ErroErp('Cadastre pelo menos uma tabela de preço.');
@@ -88,6 +92,12 @@ export function lerConfig(valor: unknown): ConfigErp {
       if (vistos.has(t.codigo)) throw new ErroErp(`Tabela de preço repetida: ${t.codigo}.`);
       if (!t.nome) t.nome = t.codigo;
       vistos.add(t.codigo);
+      if (t.uf && !/^[A-Z]{2}$/.test(t.uf)) throw new ErroErp(`Estado inválido na tabela ${t.codigo}: use a sigla (ex.: MT).`);
+    }
+    for (const t of tabelas) {
+      if (!t.variacaoDe) continue;
+      const principal = tabelas.find((x) => x.codigo === t.variacaoDe);
+      if (!principal || principal === t || principal.variacaoDe) throw new ErroErp(`A tabela ${t.codigo} precisa ser versão de uma tabela principal da lista.`);
     }
   }
 
@@ -237,22 +247,35 @@ const quantidade = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 3 });
 export const formatarMoeda = (n: number) => moeda.format(n).replace(/ /g, ' ');
 export const formatarQuantidade = (n: number) => quantidade.format(n);
 
+/**
+ * Tabela que vale para o cliente: a versão da tabela escolhida no estado da filial dele.
+ * null = não dá para saber o preço certo (sem estado, ou estado sem tabela). Tabelas sem estado valem para todos.
+ */
+export function tabelaDoEstado(tabelas: TabelaPreco[], codigo: string, uf: string | null | undefined): TabelaPreco | null {
+  const escolhida = tabelas.find((t) => t.codigo === codigo) ?? tabelas[0];
+  const principal = escolhida.variacaoDe ?? escolhida.codigo;
+  const versoes = tabelas.filter((t) => t.codigo === principal || t.variacaoDe === principal);
+  if (!versoes.some((t) => t.uf)) return escolhida;
+  const estado = uf?.trim().toUpperCase();
+  return (estado && versoes.find((t) => t.uf === estado)) || null;
+}
+
 /** Texto do WhatsApp com os produtos encontrados, mostrando o preço de uma tabela */
-export function textoProdutos(produtos: ProdutoErp[], tabela: TabelaPreco, busca: string): string {
+export function textoProdutos(produtos: ProdutoErp[], tabela: TabelaPreco | null, busca: string): string {
   if (!produtos.length) return `Não encontrei produto para "${busca}". Confira o código ou tente outra parte do nome.`;
   const linhas = produtos.map((p) => textoProduto(p, tabela));
   const titulo = produtos.length === 1 ? 'Encontrei este produto:' : `Encontrei ${produtos.length} produtos:`;
   return `${titulo}\n\n${linhas.join('\n\n')}`;
 }
 
-/** Bloco de um produto no WhatsApp: nome, preço de referência da tabela e disponível (por filial, quando houver) */
-export function textoProduto(p: ProdutoErp, tabela: TabelaPreco): string {
+/** Bloco de um produto no WhatsApp (tabela null = sem preço, só estoque): nome, preço de referência da tabela e disponível (por filial, quando houver) */
+export function textoProduto(p: ProdutoErp, tabela: TabelaPreco | null): string {
   const unidade = p.unidade ? ` / ${p.unidade}` : '';
-  const preco = p.precos[tabela.codigo];
+  const preco = tabela ? p.precos[tabela.codigo] : null;
   const qtd = (n: number | null) => (n === null ? 'consulte' : n > 0 ? `${formatarQuantidade(n)}${p.unidade ? ` ${p.unidade}` : ''}` : 'sem estoque');
   const precoTexto = preco === null || preco === undefined ? 'sem preço nesta tabela' : `${formatarMoeda(preco)}${unidade}`;
   // O orçamento usa a tabela do instalador no Sankhya: o preço da consulta é só referência
-  const partes = [`*${p.codigo} - ${p.nome}*`, `Preço de referência (${tabela.nome}): ${precoTexto}`];
+  const partes = [`*${p.codigo} - ${p.nome}*`, tabela ? `Preço de referência (${tabela.nome}): ${precoTexto}` : 'Preço: consulte seu vendedor'];
   if (p.estoquePorFilial?.length) {
     for (const f of p.estoquePorFilial) partes.push(`${f.nome}: ${qtd(f.quantidade)}`);
     partes.push(`Total disponível: ${qtd(p.estoque)}`);

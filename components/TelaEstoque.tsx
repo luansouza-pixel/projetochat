@@ -56,7 +56,7 @@ export function TelaEstoque() {
     }
   };
 
-  const filiais = resultado ? [...new Map(resultado.produtos.flatMap((p) => p.estoquePorFilial ?? []).map((f) => [f.codigo, f.nome])).entries()] : [];
+  const filiais = resultado ? [...new Map(resultado.produtos.flatMap((p) => p.estoquePorFilial ?? []).map((f) => [f.codigo, f.nome])).entries()].sort((a, b) => Number(a[0]) - Number(b[0])) : [];
   const filialValida = filiais.some(([c]) => c === filial) ? filial : '';
 
   const incluir = (produto: ProdutoErp) => {

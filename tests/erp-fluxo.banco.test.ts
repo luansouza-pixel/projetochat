@@ -244,3 +244,27 @@ test('parceiro inativado depois da lista: escolher um produto da lista não most
   expect((await saidasBot()).at(-1)).toBe(TEXTOS_ACESSO.negado);
   expect((await saidasBot()).join(' ')).not.toContain('CABO 4MM*');
 });
+
+// ---- Preço pelo estado da filial do cliente ----
+
+test('o preço segue o estado da filial do cliente; sem filial, mostra só o estoque', async () => {
+  const { empresaId, receber } = await cenario();
+  const atual = await prisma.integracaoErp.findUniqueOrThrow({ where: { empresaId } });
+  const config = atual.config as unknown as { rest: { precos: Record<string, string> } };
+  config.rest.precos = { PSCF30: 'pscf30', PSCF30_PA: 'psd' };
+  const tabelas = [{ codigo: 'PSCF30', nome: '30 MT', uf: 'MT' }, { codigo: 'PSCF30_PA', nome: '30 PA', uf: 'PA', variacaoDe: 'PSCF30' }];
+  await prisma.integracaoErp.update({ where: { empresaId }, data: { config: { ...config, tabelas } as unknown as Prisma.InputJsonObject } });
+
+  await receber('oi');
+  await receber('1001');
+  expect((await saidasBot()).at(-1)).toContain('Preço: consulte seu vendedor');
+  expect((await saidasBot()).at(-1)).not.toContain('R$');
+
+  for (const [uf, esperado] of [['PA', '(30 PA): R$ 189,90'], ['MT', '(30 MT): R$ 132,93']]) {
+    const filial = await prisma.filial.create({ data: { empresaId, nome: uf, codigo: uf, uf } });
+    await prisma.numeroAutorizado.updateMany({ where: { empresaId }, data: { filialId: filial.id } });
+    await receber('1');
+    await receber('1001');
+    expect((await saidasBot()).at(-1)).toContain(esperado);
+  }
+});

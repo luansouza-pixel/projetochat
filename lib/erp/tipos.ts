@@ -4,8 +4,11 @@
 export type TipoErp = 'SANKHYA' | 'REST';
 
 /** Tabela de preço do ERP (ex.: PSD, PSCF 30%, PSCF 50%). O código é usado no fluxo e no mapeamento. */
-/** codTab: código da tabela no Sankhya (CODTAB), usado na leitura sem SQL */
-export type TabelaPreco = { codigo: string; nome: string; codTab?: number };
+/**
+ * codTab: código da tabela no Sankhya (CODTAB), usado na leitura sem SQL.
+ * uf: estado em que a tabela vale; variacaoDe: código da tabela de que esta é a versão em outro estado (PSD_PA → PSD).
+ */
+export type TabelaPreco = { codigo: string; nome: string; codTab?: number; uf?: string; variacaoDe?: string };
 
 export type AutenticacaoRest = 'nenhuma' | 'bearer' | 'basic' | 'cabecalho';
 

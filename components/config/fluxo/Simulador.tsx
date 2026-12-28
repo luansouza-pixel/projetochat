@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { api } from '../../../lib/cliente';
+import { api, useDados } from '../../../lib/cliente';
+import { tabelaDoEstado } from '../../../lib/erp/mapear';
 import type { ProdutoErp, TabelaPreco } from '../../../lib/erp/tipos';
 import { montarResultadoConsulta } from '../../../lib/fluxo/consulta';
 import { avancar, continuarAposConsulta, continuarAposOrcamento, type AcaoFluxo, type FimOrcamento, type ResultadoConsultaFluxo, type ResultadoFluxo } from '../../../lib/fluxo/motor';
@@ -13,18 +14,17 @@ type Props = { fluxoId: number; definicao: Definicao; departamentos: Departament
 const CONTEXTO = { nome: 'Instalador Teste', vendedor: 'Vendedor Teste' };
 
 /** A mesma consulta que o bot faz, pela API do painel (integração com o ERP de verdade) */
-async function consultar(busca: string, tabela: string): Promise<{ resultado: ResultadoConsultaFluxo; erro?: string }> {
+async function consultar(busca: string, tabela: string, uf: string): Promise<{ resultado: ResultadoConsultaFluxo; erro?: string }> {
   try {
     const r = await api<{ produtos: ProdutoErp[]; tabelas: TabelaPreco[] }>(`/api/erp/produtos?busca=${encodeURIComponent(busca)}`);
-    const escolhida = r.tabelas.find((t) => t.codigo === tabela) ?? r.tabelas[0];
-    return { resultado: montarResultadoConsulta(r.produtos, escolhida, busca) };
+    return { resultado: montarResultadoConsulta(r.produtos, tabelaDoEstado(r.tabelas, tabela, uf), busca) };
   } catch (e) {
     return { resultado: { falhou: true }, erro: (e as Error).message };
   }
 }
 
 /** Passo de orçamento no servidor, em modo simulação (nada é gravado) */
-async function orcamentoSimulado(corpo: { passo: unknown; texto?: string; variaveis: Record<string, string>; subestado: unknown }) {
+async function orcamentoSimulado(corpo: { passo: unknown; texto?: string; variaveis: Record<string, string>; subestado: unknown; uf: string }) {
   return api<{ saidas: string[]; subestado: unknown; fim: FimOrcamento | null }>('/api/fluxos/orcamento-simulado', { corpo });
 }
 
@@ -56,6 +56,12 @@ export function Simulador({ fluxoId, definicao, departamentos }: Props) {
     fimRef.current?.scrollIntoView({ block: 'nearest' });
   }, [linhas.length]);
 
+  const { dados: erp } = useDados<{ tabelas: TabelaPreco[] }>('/api/erp/tabelas');
+  const estados = [...new Set((erp?.tabelas ?? []).flatMap((t) => (t.uf ? [t.uf] : [])))];
+  // null = ainda não escolheu: o primeiro estado; '' = cliente sem filial
+  const [ufEscolhida, setUf] = useState<string | null>(null);
+  const uf = ufEscolhida ?? estados[0] ?? '';
+
   const [consultando, setConsultando] = useState(false);
 
   const enviar = async () => {
@@ -75,7 +81,7 @@ export function Simulador({ fluxoId, definicao, departamentos }: Props) {
         setLinhas((l) => [...l, ...antes]);
         novas = [];
         setConsultando(true);
-        const { resultado, erro } = await consultar(pedido.busca, pedido.tabela);
+        const { resultado, erro } = await consultar(pedido.busca, pedido.tabela, uf);
         setConsultando(false);
         if (erro) novas.push({ de: 'sistema', texto: `ERP: ${erro}` });
         r = continuarAposConsulta(definicao, r.estado, resultado, ctx);
@@ -85,7 +91,7 @@ export function Simulador({ fluxoId, definicao, departamentos }: Props) {
       for (let voltas = 0; r.acao?.tipo === 'orcamento' && voltas < 5; voltas++) {
         const acao = r.acao;
         const passo = definicao.passos.find((x) => x.id === acao.passo);
-        const o = await orcamentoSimulado({ passo, texto: acao.texto, variaveis: r.estado.variaveis, subestado: r.estado.orcamento });
+        const o = await orcamentoSimulado({ passo, texto: acao.texto, variaveis: r.estado.variaveis, subestado: r.estado.orcamento, uf });
         novas.push(...o.saidas.map(balao));
         if (acao.texto === undefined) delete r.estado.variaveis.produtoEscolhido;
         if (!o.fim) {
@@ -160,6 +166,19 @@ export function Simulador({ fluxoId, definicao, departamentos }: Props) {
           />
           <Botao onClick={enviar} disabled={consultando}>{consultando ? '…' : 'Enviar'}</Botao>
         </div>
+        {estados.length > 0 && (
+          <label style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 8, fontSize: 11, color: cores.textMuted }}>
+            Filial do cliente em
+            <select
+              value={uf}
+              onChange={(e) => setUf(e.target.value)}
+              style={{ fontSize: 11, padding: '3px 6px', borderRadius: 6, border: `1px solid ${cores.border}`, backgroundColor: cores.bgHover, color: cores.textMain }}
+            >
+              {estados.map((e) => <option key={e} value={e}>{e}</option>)}
+              <option value="">sem filial</option>
+            </select>
+          </label>
+        )}
         <label style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 8, fontSize: 11, color: cores.textMuted }}>
           Simular em
           <input

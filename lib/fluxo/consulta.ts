@@ -4,7 +4,7 @@ import type { ResultadoConsultaFluxo } from './motor';
 
 // Resultado da consulta do passo "Consulta de produto": o mesmo no bot (servidor) e no simulador (navegador).
 
-export function montarResultadoConsulta(produtos: ProdutoErp[], tabela: TabelaPreco, busca: string): ResultadoConsultaFluxo {
+export function montarResultadoConsulta(produtos: ProdutoErp[], tabela: TabelaPreco | null, busca: string): ResultadoConsultaFluxo {
   return {
     texto: textoProdutos(produtos, tabela, busca),
     encontrou: produtos.length > 0,

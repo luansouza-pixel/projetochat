@@ -5,6 +5,7 @@ import { situacaoParceiro } from '../erp/parceiro';
 import { prisma } from '../prisma';
 import { enfileirar } from '../whatsapp/fila';
 import { consultarErp } from '../erp/consultar';
+import { tabelaDoEstado } from '../erp/mapear';
 import { montarResultadoConsulta } from './consulta';
 import { conduzirOrcamento, TEXTOS_ORCAMENTO, type SaidaOrcamento } from '../orcamento/conversa';
 import { avancar, continuarAposConsulta, continuarAposOrcamento, TEXTO_CONSULTA_INDISPONIVEL, type ContextoFluxo, type ResultadoConsultaFluxo, type ResultadoFluxo } from './motor';
@@ -64,6 +65,10 @@ export async function executarFluxo(p: {
     ? await prisma.usuario.findFirst({ where: { id: p.autorizado.vendedorId, empresaId: p.canal.empresaId, ativo: true }, select: { id: true, nome: true } })
     : null;
 
+  // O preço mostrado é o da tabela do estado da filial do cliente
+  const filial = p.autorizado.filialId ? await prisma.filial.findFirst({ where: { id: p.autorizado.filialId, empresaId: p.canal.empresaId }, select: { uf: true } }) : null;
+  const uf = filial?.uf ?? null;
+
   const ctx: ContextoFluxo = { fluxoId: fluxo.id, versao: fluxo.versao, agora: p.agora, nome: p.autorizado.nome, vendedor: vendedor?.nome ?? null };
   const anterior = lerEstado(conversa.fluxoEstado);
   const inicial = avancar(fluxo.definicao, anterior, { texto: p.texto }, ctx);
@@ -85,7 +90,7 @@ export async function executarFluxo(p: {
       return true;
     }
   }
-  let r = await comConsulta(fluxo.definicao, inicial, ctx, p.canal.empresaId, parceiro === 'desconhecido');
+  let r = await comConsulta(fluxo.definicao, inicial, ctx, p.canal.empresaId, uf, parceiro === 'desconhecido');
   const envios: SaidaOrcamento[] = [...r.saidas];
 
   // Passos de orçamento: conduzidos fora do motor; ao terminar, o fluxo segue (pode cair em outro passo de orçamento)
@@ -99,7 +104,7 @@ export async function executarFluxo(p: {
     const o = await conduzirOrcamento({
       conversaId: p.conversaId,
       empresaId: p.canal.empresaId,
-      autorizado: { id: p.autorizado.id, nome: p.autorizado.nome, codParc: p.autorizado.codParc ?? null, testador: p.autorizado.testador ?? false, filialId: p.autorizado.filialId ?? null, vendedorId: p.autorizado.vendedorId },
+      autorizado: { id: p.autorizado.id, nome: p.autorizado.nome, codParc: p.autorizado.codParc ?? null, testador: p.autorizado.testador ?? false, filialId: p.autorizado.filialId ?? null, uf, vendedorId: p.autorizado.vendedorId },
       passo,
       texto: acao.texto,
       variaveis: r.estado.variaveis,
@@ -164,11 +169,10 @@ async function bloquearParceiroInativo(conversaId: number, estado: EstadoFluxo, 
 }
 
 /** Consulta ao ERP pedida pelo passo "Consulta de produto": falha vira aviso + atendente (nunca dado inventado) */
-export async function resultadoConsulta(empresaId: number, busca: string, tabela: string): Promise<ResultadoConsultaFluxo> {
+export async function resultadoConsulta(empresaId: number, busca: string, tabela: string, uf: string | null): Promise<ResultadoConsultaFluxo> {
   try {
     const { produtos, config } = await consultarErp(empresaId, busca);
-    const escolhida = config.tabelas.find((t) => t.codigo === tabela) ?? config.tabelas[0];
-    return montarResultadoConsulta(produtos, escolhida, busca);
+    return montarResultadoConsulta(produtos, tabelaDoEstado(config.tabelas, tabela, uf), busca);
   } catch (e) {
     console.error('[fluxo] consulta ao ERP falhou:', (e as Error).message);
     return { falhou: true };
@@ -176,10 +180,10 @@ export async function resultadoConsulta(empresaId: number, busca: string, tabela
 }
 
 /** Se o motor pediu uma consulta, faz e continua o fluxo; as saídas das duas etapas vão juntas, na ordem */
-async function comConsulta(definicao: Definicao, r: ResultadoFluxo, ctx: ContextoFluxo, empresaId: number, parceiroDesconhecido = false): Promise<ResultadoFluxo> {
+async function comConsulta(definicao: Definicao, r: ResultadoFluxo, ctx: ContextoFluxo, empresaId: number, uf: string | null, parceiroDesconhecido = false): Promise<ResultadoFluxo> {
   if (r.acao?.tipo !== 'consultar') return r;
   // Sem saber se o parceiro está ativo, o bot age como com o ERP fora do ar: avisa e chama atendente
-  const resultado = parceiroDesconhecido ? { falhou: true as const } : await resultadoConsulta(empresaId, r.acao.busca, r.acao.tabela);
+  const resultado = parceiroDesconhecido ? { falhou: true as const } : await resultadoConsulta(empresaId, r.acao.busca, r.acao.tabela, uf);
   const depois = continuarAposConsulta(definicao, r.estado, resultado, ctx);
   return { ...depois, saidas: [...r.saidas, ...depois.saidas] };
 }

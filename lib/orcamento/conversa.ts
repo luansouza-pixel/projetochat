@@ -1,6 +1,6 @@
 import { salvarArquivo } from '../arquivos/armazenamento';
 import { consultarErp } from '../erp/consultar';
-import { formatarMoeda, formatarQuantidade, lerConfig, textoProduto } from '../erp/mapear';
+import { formatarMoeda, formatarQuantidade, lerConfig, tabelaDoEstado, textoProduto } from '../erp/mapear';
 import { dataSankhya } from '../erp/orcamentoSankhya';
 import { ErroErp, type ProdutoErp } from '../erp/tipos';
 import { normalizar, textoListaProdutos, TEXTO_INVALIDO, type FimOrcamento } from '../fluxo/motor';
@@ -55,7 +55,7 @@ export type SubestadoOrcamento = {
   sim?: { itens: ItemSimulado[]; cliente?: string; telefone?: string | null };
 };
 
-export type AutorizadoOrcamento = { id: number; nome: string; codParc: number | null; testador: boolean; filialId: number | null; vendedorId: number | null };
+export type AutorizadoOrcamento = { id: number; nome: string; codParc: number | null; testador: boolean; filialId: number | null; vendedorId: number | null; /** Estado da filial: define a tabela do preço de referência */ uf: string | null };
 
 export type EntradaOrcamento = {
   conversaId: number;
@@ -257,7 +257,7 @@ async function buscar(e: EntradaOrcamento & { passo: PassoOrcamento }, sub: Sube
 
 async function produtosDoErp(e: EntradaOrcamento & { passo: PassoOrcamento }, busca: string): Promise<ProdutoCarrinho[]> {
   const { produtos, config } = await consultarErp(e.empresaId, busca);
-  const tabela = config.tabelas.find((t) => t.codigo === e.passo.tabela) ?? config.tabelas[0];
+  const tabela = tabelaDoEstado(config.tabelas, e.passo.tabela, e.autorizado.uf);
   return produtos.map((p: ProdutoErp) => ({ codigo: p.codigo, nome: p.nome, unidade: p.unidade, estoque: p.estoque, detalhe: textoProduto(p, tabela) }));
 }
 
