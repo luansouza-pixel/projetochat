@@ -1,6 +1,6 @@
 import { createHash } from 'crypto';
 import { chamarErp, trecho } from './http';
-import { buscaParaSql, lerNumero, mapearSankhya, nomeFilial, ordenarProdutos } from './mapear';
+import { buscaParaSql, lerNumero, mapearSankhya, nomeFilial, ordenarProdutos, palavrasDaBusca } from './mapear';
 import { ErroErp, ErroSemPermissao, type ConfigErp, type CredenciaisErp, type ProdutoErp, type ResultadoConsulta } from './tipos';
 
 // Conector Sankhya: login (gateway com token + appkey, gateway OAuth ou servidor direto)
@@ -291,7 +291,11 @@ export async function consultarSankhyaServicos(
   nomesFiliais: Record<string, string> = {},
 ): Promise<ResultadoConsulta> {
   const termo = buscaParaSql(busca);
-  const like = { valor: `%${termo}%`, tipo: 'S' } as const;
+  const palavras = palavrasDaBusca(busca);
+  // Decimal é procurado com ponto e com vírgula
+  const formas = palavras.map((p) => (/\d\.\d/.test(p) ? [p, p.replace(/(\d)\.(?=\d)/g, '$1,')] : [p]));
+  const likes = formas.flat().map((p) => ({ valor: `%${p}%`, tipo: 'S' }) as const);
+  const noNome = formas.map((f) => (f.length > 1 ? '(UPPER(this.DESCRPROD) LIKE ? OR UPPER(this.DESCRPROD) LIKE ?)' : 'UPPER(this.DESCRPROD) LIKE ?')).join(' AND ');
   const numerico = /^\d{1,10}$/.test(termo);
   const { registros, temMais: totalParcial } = await carregarAte(
     MAX_PAGINAS_PRODUTO,
@@ -300,11 +304,15 @@ export async function consultarSankhyaServicos(
     cred,
     'Produto',
     ['CODPROD', 'DESCRPROD', 'CODVOL'],
-    numerico ? "this.ATIVO = 'S' AND (this.CODPROD = ? OR UPPER(this.DESCRPROD) LIKE ?)" : "this.ATIVO = 'S' AND UPPER(this.DESCRPROD) LIKE ?",
-    numerico ? [{ valor: termo, tipo: 'I' }, like] : [like],
+    numerico ? `this.ATIVO = 'S' AND (this.CODPROD = ? OR ${noNome})` : `this.ATIVO = 'S' AND ${noNome}`,
+    numerico ? [{ valor: termo, tipo: 'I' }, ...likes] : likes,
   );
-  // Nome que começa com o texto procurado primeiro ("cabo": CABO PP antes de ALICATE ... CABO), depois ordem alfabética
-  const comeca = (r: Registro) => (semAcento(r.DESCRPROD ?? '').startsWith(semAcento(termo)) ? 0 : 1);
+  // Nome que começa com o texto procurado primeiro ("cabo": CABO PP antes de ALICATE ... CABO), depois com a primeira palavra, depois ordem alfabética
+  const comeca = (r: Registro) => {
+    const nome = semAcento(r.DESCRPROD ?? '');
+    if (nome.startsWith(semAcento(termo))) return 0;
+    return nome.startsWith(semAcento(palavras[0])) ? 1 : 2;
+  };
   const achados = [...new Map(registros.filter((r) => r.CODPROD).map((r) => [r.CODPROD!, r])).values()].sort(
     (a, b) => comeca(a) - comeca(b) || (a.DESCRPROD ?? '').localeCompare(b.DESCRPROD ?? '', 'pt-BR'),
   );

@@ -12,7 +12,8 @@ const INTENCOES = ['buscar', 'saudacao', 'orcamento', 'atendente', 'nao_entendi'
 
 const INSTRUCAO = [
   'Você classifica mensagens de WhatsApp enviadas por instaladores a uma distribuidora de material elétrico.',
-  'Classifique a ÚLTIMA mensagem; use as anteriores só para completá-la (ex.: "tem cabo pp?" e depois "e o de 4mm?" → busca "cabo pp 4mm").',
+  'Classifique a ÚLTIMA mensagem. Se ela já traz um código ou o nome de um produto, ignore as anteriores (ex.: "tem cabo pp?" e depois "e quanto está o 1528?" → busca "1528").',
+  'Só quando ela depende do assunto, complete com as anteriores (ex.: "tem cabo pp?" e depois "e o de 4mm?" → busca "cabo pp 4mm").',
   'buscar: quer saber de um produto, preço ou estoque; em "busca" ponha só o código ou o nome do produto, sem saudação nem pergunta.',
   'saudacao: só cumprimenta ou agradece.',
   'orcamento: quer montar um orçamento ou fazer um pedido, sem dizer um produto.',

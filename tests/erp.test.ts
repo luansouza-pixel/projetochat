@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buscaParaSql, lerConfig, lerNumero, mapearRest, mapearSankhya, ordenarProdutos, pegarCaminho, tabelaDoEstado, textoProdutos } from '../lib/erp/mapear';
+import { buscaParaSql, lerConfig, lerNumero, mapearRest, mapearSankhya, ordenarProdutos, palavrasDaBusca, pegarCaminho, tabelaDoEstado, textoProdutos } from '../lib/erp/mapear';
 import { montarRequisicaoRest } from '../lib/erp/rest';
 import { montarSql } from '../lib/erp/sankhya';
 import { configPadrao, ErroErp } from '../lib/erp/tipos';
@@ -224,4 +224,18 @@ describe('tabela de preço pelo estado da filial do cliente', () => {
     expect(() => lerConfig({ tabelas: [{ ...MT, variacaoDe: 'PSD_PA' }, PA] })).toThrow(ErroErp);
     expect(() => lerConfig({ tabelas: [{ ...MT, uf: 'M1' }] })).toThrow(ErroErp);
   });
+});
+
+describe('palavrasDaBusca', () => {
+  it.each([
+    ['cabo de 3 pares', ['CABO', '3', 'PARES']],
+    ['Cabo PP 2x1,5', ['CABO', 'PP', '2X1.5']],
+    ['2X1.50mm', ['2X1.50MM']],
+    ['disjuntor 20a', ['DISJUNTOR', '20A']],
+    ['câmera, intelbras.', ['CAMERA', 'INTELBRAS']],
+    ["fio%' OR _", ['FIO', 'OR']],
+    ['de', ['DE']],
+    ['10234', ['10234']],
+  ])('%s', (texto, esperado) => expect(palavrasDaBusca(texto)).toEqual(esperado));
+  it('só símbolos é recusado', () => expect(() => palavrasDaBusca("';--")).toThrow(ErroErp));
 });

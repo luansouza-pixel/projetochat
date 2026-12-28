@@ -38,6 +38,12 @@ describe('interpretarMensagem com IA', () => {
     expect(r).toEqual({ tipo: 'buscar', busca: 'a'.repeat(100) });
   });
 
+  test('a instrução manda não misturar um produto novo com o assunto anterior', async () => {
+    const g = geminiFalso({ intencao: 'saudacao' });
+    await interpretarMensagem(['x'], { chave: CHAVE, fetchImpl: g.fetchImpl });
+    expect(JSON.stringify(g.corpos[0])).toContain('ignore as anteriores');
+  });
+
   test('envia só as 5 últimas falas do cliente', async () => {
     const g = geminiFalso({ intencao: 'saudacao' });
     await interpretarMensagem(['1', '2', '3', '4', '5', '6', '7'], { chave: CHAVE, fetchImpl: g.fetchImpl });

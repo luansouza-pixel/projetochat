@@ -58,6 +58,26 @@ export function buscaParaSql(texto: string): string {
   return t;
 }
 
+const LIGACAO = new Set(['DE', 'DO', 'DA', 'DOS', 'DAS', 'COM', 'PARA', 'E']);
+
+/**
+ * Palavras procuradas no nome, cada uma num LIKE próprio (parâmetro, nunca dentro do SQL): "cabo de 2x1,5" → CABO, 2X1.5.
+ * Decimal sai sempre com ponto; quem consulta procura também com vírgula (o cadastro mistura "2X1,00MM" e "2X1.50MM").
+ */
+export function palavrasDaBusca(texto: string): string[] {
+  const palavras = limparBusca(texto)
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toUpperCase()
+    .replace(/[^A-Z0-9 \-./,]/g, '')
+    .split(' ')
+    .map((p) => p.replace(/^[^A-Z0-9]+|[^A-Z0-9]+$/g, '').replace(/(\d),(?=\d)/g, '$1.'))
+    .filter(Boolean);
+  if (!palavras.length) throw new ErroErp('Use letras e números para buscar o produto.');
+  const semLigacao = palavras.filter((p) => !LIGACAO.has(p));
+  return semLigacao.length ? semLigacao : palavras;
+}
+
 export function lerTipo(valor: unknown): 'SANKHYA' | 'REST' {
   if (valor === 'SANKHYA' || valor === 'REST') return valor;
   throw new ErroErp('Tipo de integração inválido.');

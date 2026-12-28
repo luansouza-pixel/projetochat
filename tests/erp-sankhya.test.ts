@@ -213,6 +213,14 @@ describe('leitura automática: SQL recusado por permissão → serviços padrão
     expect(parametros(chamadas.find((c) => entidadeDe(c) === 'Excecao')!)).toEqual(['10234']);
   });
 
+  it('procura cada palavra em qualquer ordem, com vírgula ou ponto, sempre por parâmetro', async () => {
+    sankhyaFalso(responderServicos);
+    await consultarSankhya(1, configServicos(), cred, 'cabo de 2,5', NOMES);
+    const produto = chamadas.find((c) => entidadeDe(c) === 'Produto')!;
+    expect(corpoDe(produto).requestBody?.dataSet?.criteria?.expression?.$).toBe("this.ATIVO = 'S' AND UPPER(this.DESCRPROD) LIKE ? AND (UPPER(this.DESCRPROD) LIKE ? OR UPPER(this.DESCRPROD) LIKE ?)");
+    expect(parametros(produto)).toEqual(['%CABO%', '%2.5%', '%2,5%']);
+  });
+
   it('guarda por 1 h que a empresa usa serviços: a 2ª consulta nem tenta o SQL', async () => {
     sankhyaFalso(responderServicos);
     await consultarSankhya(1, configServicos(), cred, 'cabo', NOMES);
