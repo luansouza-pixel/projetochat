@@ -1,5 +1,7 @@
 import type { Canal, Prisma } from '@prisma/client';
 import { TEXTOS_ACESSO } from '../acesso/textos';
+import { interpretarMensagem } from '../assistente/interpretar';
+import { permitirMensagem } from '../assistente/limite';
 import { registrarEventoSistema } from '../conversas';
 import { situacaoParceiro } from '../erp/parceiro';
 import { prisma } from '../prisma';
@@ -8,11 +10,13 @@ import { consultarErp } from '../erp/consultar';
 import { tabelaDoEstado } from '../erp/mapear';
 import { montarResultadoConsulta } from './consulta';
 import { conduzirOrcamento, TEXTOS_ORCAMENTO, type SaidaOrcamento } from '../orcamento/conversa';
-import { avancar, continuarAposConsulta, continuarAposOrcamento, TEXTO_CONSULTA_INDISPONIVEL, type ContextoFluxo, type ResultadoConsultaFluxo, type ResultadoFluxo } from './motor';
+import { avancar, continuarAposConsulta, continuarAposInterpretacao, continuarAposOrcamento, TEXTO_CONSULTA_INDISPONIVEL, type ContextoFluxo, type ResultadoConsultaFluxo, type ResultadoFluxo } from './motor';
 import type { Definicao, DestinoTransferencia, EstadoFluxo, PassoMeusOrcamentos, PassoOrcamento } from './tipos';
 
 // Fluxo do bot nas conversas do WhatsApp (spec §6.3). Roda só enquanto a conversa está no BOT,
 // para contatos já liberados; as respostas saem pela fila de envio, na ordem.
+
+export const TEXTO_MUITAS_MENSAGENS = 'Recebi muitas mensagens seguidas. Espere um minuto e escreva de novo.';
 
 /** Fluxo que roda no canal: ligado e publicado. null = conversas vão direto para a fila. */
 export async function fluxoDoCanal(canal: Pick<Canal, 'empresaId' | 'fluxoId'>) {
@@ -47,8 +51,8 @@ export function notaTransferencia(variaveis: Record<string, string>): string {
 export async function executarFluxo(p: {
   conversaId: number;
   canal: Canal;
-  /** codParc: parceiro no Sankhya; inativo/bloqueado lá → nada do ERP sai para ele */
-  autorizado: { id?: number; nome: string; vendedorId: number | null; codParc?: number | null; testador?: boolean; filialId?: number | null };
+  /** codParc: parceiro no Sankhya; inativo/bloqueado lá → nada do ERP sai para ele. assistente: IA ligada para o número */
+  autorizado: { id?: number; nome: string; vendedorId: number | null; codParc?: number | null; testador?: boolean; assistente?: boolean; filialId?: number | null };
   texto?: string;
   agora: Date;
   departamentoPadraoId: number | null;
@@ -69,15 +73,15 @@ export async function executarFluxo(p: {
   const filial = p.autorizado.filialId ? await prisma.filial.findFirst({ where: { id: p.autorizado.filialId, empresaId: p.canal.empresaId }, select: { uf: true } }) : null;
   const uf = filial?.uf ?? null;
 
-  const ctx: ContextoFluxo = { fluxoId: fluxo.id, versao: fluxo.versao, agora: p.agora, nome: p.autorizado.nome, vendedor: vendedor?.nome ?? null };
+  const ctx: ContextoFluxo = { fluxoId: fluxo.id, versao: fluxo.versao, agora: p.agora, nome: p.autorizado.nome, vendedor: vendedor?.nome ?? null, assistente: p.autorizado.assistente ?? false };
   const anterior = lerEstado(conversa.fluxoEstado);
-  const inicial = avancar(fluxo.definicao, anterior, { texto: p.texto }, ctx);
+  let inicial = avancar(fluxo.definicao, anterior, { texto: p.texto }, ctx);
 
   // Antes de qualquer dado do ERP: parceiro inativo/bloqueado no Sankhya é tratado como não autorizado
   let parceiro: Awaited<ReturnType<typeof situacaoParceiro>> = 'sem_verificacao';
   // Escolha na lista/detalhe da consulta também mostra dado do ERP (guardado no estado)
   const escolhaDaConsulta = Boolean(anterior?.consulta) && !inicial.acao;
-  if ((inicial.acao?.tipo === 'consultar' || inicial.acao?.tipo === 'orcamento' || escolhaDaConsulta) && p.autorizado.codParc) {
+  if ((inicial.acao?.tipo === 'consultar' || inicial.acao?.tipo === 'orcamento' || inicial.acao?.tipo === 'interpretar' || escolhaDaConsulta) && p.autorizado.codParc) {
     parceiro = await situacaoParceiro(p.canal.empresaId, p.autorizado.codParc);
     if (parceiro === 'inativo') {
       await bloquearParceiroInativo(p.conversaId, { ...inicial.estado, passo: null }, p.departamentoPadraoId);
@@ -90,8 +94,22 @@ export async function executarFluxo(p: {
       return true;
     }
   }
+  // Assistente: a IA só diz o que o cliente quer; daqui em diante é o fluxo de sempre
+  if (inicial.acao?.tipo === 'interpretar') {
+    const permissao = permitirMensagem(p.autorizado.id ?? -p.conversaId, p.agora.getTime());
+    if (permissao !== 'sim') {
+      if (permissao === 'avisar') await enfileirar({ conversaId: p.conversaId, origem: 'BOT', conteudo: { tipo: 'texto', texto: TEXTO_MUITAS_MENSAGENS } });
+      return true;
+    }
+    const intencao = await interpretarMensagem(inicial.acao.falas, { chave: process.env.GEMINI_API_KEY || undefined, modelo: process.env.GEMINI_MODELO || undefined });
+    inicial = continuarAposInterpretacao(fluxo.definicao, inicial.estado, intencao, ctx);
+  }
   let r = await comConsulta(fluxo.definicao, inicial, ctx, p.canal.empresaId, uf, parceiro === 'desconhecido');
   const envios: SaidaOrcamento[] = [...r.saidas];
+
+  // A equipe pode ter assumido enquanto a IA ou o ERP respondia: o bot não fala por cima
+  const passouPeloOrcamento = r.acao?.tipo === 'orcamento';
+  if (passouPeloOrcamento && !(await aindaNoBot(p.conversaId))) return true;
 
   // Passos de orçamento: conduzidos fora do motor; ao terminar, o fluxo segue (pode cair em outro passo de orçamento)
   for (let voltas = 0; r.acao?.tipo === 'orcamento' && voltas < 5; voltas++) {
@@ -123,7 +141,9 @@ export async function executarFluxo(p: {
   }
 
   // Estado primeiro: se um envio falhar, a próxima mensagem continua do ponto certo
-  await prisma.conversa.update({ where: { id: p.conversaId }, data: { fluxoEstado: r.estado as unknown as Prisma.InputJsonObject } });
+  const noBot = await gravarEstado(p.conversaId, r.estado);
+  // Orçamento já gravado precisa chegar ao cliente (PDF), mesmo que alguém tenha assumido no meio
+  if (!noBot && !passouPeloOrcamento) return true;
   for (const envio of envios) {
     const conteudo =
       typeof envio === 'string'
@@ -146,9 +166,19 @@ export async function executarFluxo(p: {
   return true;
 }
 
+async function aindaNoBot(conversaId: number): Promise<boolean> {
+  return (await prisma.conversa.count({ where: { id: conversaId, status: 'BOT' } })) > 0;
+}
+
+/** Grava o estado só enquanto a conversa está com o bot; false = a equipe assumiu (ou foi encerrada) */
+async function gravarEstado(conversaId: number, estado: EstadoFluxo): Promise<boolean> {
+  const { count } = await prisma.conversa.updateMany({ where: { id: conversaId, status: 'BOT' }, data: { fluxoEstado: estado as unknown as Prisma.InputJsonObject } });
+  return count > 0;
+}
+
 /** O Sankhya não respondeu sobre o parceiro: aviso, sem dado do ERP, e a conversa vai para a equipe */
 async function semParceiroConferido(conversaId: number, estado: EstadoFluxo, texto: string, departamentoPadraoId: number | null) {
-  await prisma.conversa.update({ where: { id: conversaId }, data: { fluxoEstado: estado as unknown as Prisma.InputJsonObject } });
+  if (!(await gravarEstado(conversaId, estado))) return;
   await enfileirar({ conversaId, origem: 'BOT', conteudo: { tipo: 'texto', texto } });
   const { count } = await prisma.conversa.updateMany({
     where: { id: conversaId, status: 'BOT' },
@@ -159,7 +189,7 @@ async function semParceiroConferido(conversaId: number, estado: EstadoFluxo, tex
 
 /** Parceiro inativo/bloqueado no Sankhya: só a recusa fixa (sem nada do ERP) e a conversa vai para a equipe */
 async function bloquearParceiroInativo(conversaId: number, estado: EstadoFluxo, departamentoPadraoId: number | null) {
-  await prisma.conversa.update({ where: { id: conversaId }, data: { fluxoEstado: estado as unknown as Prisma.InputJsonObject } });
+  if (!(await gravarEstado(conversaId, estado))) return;
   await enfileirar({ conversaId, origem: 'BOT', conteudo: { tipo: 'texto', texto: TEXTOS_ACESSO.negado } });
   const { count } = await prisma.conversa.updateMany({
     where: { id: conversaId, status: 'BOT' },
