@@ -210,7 +210,7 @@ describe('leitura automática: SQL recusado por permissão → serviços padrão
     }
     // estoque e preços só da lista de produtos achados, também por parâmetro
     expect(parametros(chamadas.find((c) => entidadeDe(c) === 'Estoque')!)).toContain('10234');
-    expect(parametros(chamadas.find((c) => entidadeDe(c) === 'Excecao')!)).toEqual(expect.arrayContaining(['9', '10234']));
+    expect(parametros(chamadas.find((c) => entidadeDe(c) === 'Excecao')!)).toEqual(['10234']);
   });
 
   it('guarda por 1 h que a empresa usa serviços: a 2ª consulta nem tenta o SQL', async () => {
@@ -504,5 +504,51 @@ describe('páginas do loadRecords e ordem da busca', () => {
     const d = await diagnosticarSankhya(1, config(5), cred);
     expect(d.servicos.ok).toBe(true);
     expect(chamadas.filter((c) => entidadeDe(c) === 'Produto')).toHaveLength(1);
+  });
+});
+
+describe('preço vigente das tabelas', () => {
+  // [NUTAB, CODTAB, DTVIGOR, CODTABORIG, PERCENTUAL]
+  const VERSOES = [
+    [30, 1, '01/12/2026', 1, null],
+    [10, 1, '01/06/2026', 1, null],
+    [31, 1, '15/11/2026', 1, null], // NUTAB maior com data menor: vale a data
+    [20, 2, '01/05/2026', 1, 30],
+    [40, 5, '01/09/2026', 1, 50],
+  ];
+  async function precos(excecoes: unknown[][], versoes: unknown[][] = VERSOES) {
+    sankhyaFalso((c) => {
+      if (ehLogin(c)) return { json: { access_token: 'AT1', expires_in: 300 } };
+      switch (entidadeDe(c)) {
+        case 'Produto':
+          return { json: entidades(['CODPROD', 'DESCRPROD', 'CODVOL'], [[77, 'CABO PP', 'MT']]) };
+        case 'TabelaPreco':
+          return { json: entidades(['NUTAB', 'CODTAB', 'DTVIGOR', 'CODTABORIG', 'PERCENTUAL'], versoes) };
+        case 'Excecao':
+          return { json: entidades(['CODPROD', 'NUTAB', 'VLRVENDA'], excecoes) };
+      }
+      return { json: entidades([], []) };
+    });
+    const c = configOauth();
+    c.sankhya.leitura = 'servicos';
+    c.tabelas = [{ codigo: 'PSD', nome: 'PSD', codTab: 1 }, { codigo: 'P30', nome: '30', codTab: 2 }, { codigo: 'P50', nome: '50', codTab: 5 }];
+    return (await consultarSankhya(1, c, cred, 'cabo')).produtos[0].precos;
+  }
+
+  it('produto fora da versão mais nova usa a última versão em que ele apareceu, pela data de vigência', async () => {
+    expect((await precos([[77, 10, '8'], [77, 31, '10']])).PSD).toBe(10);
+    expect((await precos([[77, 30, '12'], [77, 31, '10']])).PSD).toBe(12);
+  });
+
+  it('tabela derivada: percentual sobre a origem, em centavos; preço próprio vale no lugar da conta', async () => {
+    expect(await precos([[77, 30, '19.47']])).toEqual({ PSD: 19.47, P30: 25.31, P50: 29.21 });
+    expect(await precos([[77, 30, '10'], [77, 20, '14.5']])).toEqual({ PSD: 10, P30: 14.5, P50: 15 });
+  });
+
+  it('sem preço na origem, preço zerado ou origem em círculo: fica sem preço', async () => {
+    const nada = { PSD: null, P30: null, P50: null };
+    expect(await precos([])).toEqual(nada);
+    expect(await precos([[77, 10, '8'], [77, 30, '0']])).toEqual(nada);
+    expect(await precos([], [[1, 1, '01/01/2026', 2, 10], [2, 2, '01/01/2026', 1, 10]])).toEqual(nada);
   });
 });

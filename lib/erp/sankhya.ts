@@ -251,6 +251,37 @@ const hojeSankhya = () => new Intl.DateTimeFormat('pt-BR', { timeZone: 'America/
 const MAX_PAGINAS_PRODUTO = 20;
 const CODIGOS_POR_LOTE = 100;
 
+const dataIso = (d: string | null) => (d ?? '').slice(0, 10).split('/').reverse().join('-');
+
+/**
+ * Preço vigente por produto e tabela (CODTAB). Cada versão (NUTAB) guarda só os produtos que mudaram, então vale a
+ * versão vigente mais nova em que o produto aparece. Tabela derivada (CODTABORIG + PERCENTUAL): sem preço próprio,
+ * é o preço da origem com o percentual.
+ */
+async function lerPrecos(empresaId: number, config: ConfigErp, cred: CredenciaisErp, codigos: string[]): Promise<(codigo: string, codTab: string) => number | null> {
+  const [versoes, excecoes] = await Promise.all([
+    carregarRegistros(empresaId, config, cred, 'TabelaPreco', ['NUTAB', 'CODTAB', 'DTVIGOR', 'CODTABORIG', 'PERCENTUAL'], 'this.DTVIGOR <= ?', [{ valor: hojeSankhya(), tipo: 'D' }]),
+    carregarRegistros(empresaId, config, cred, 'Excecao', ['CODPROD', 'NUTAB', 'VLRVENDA'], `this.CODPROD IN (${marcadores(codigos.length)})`, codigos.map((c) => ({ valor: c, tipo: 'I' }) as const)),
+  ]);
+  const novasPrimeiro = [...versoes].sort((a, b) => dataIso(b.DTVIGOR).localeCompare(dataIso(a.DTVIGOR)) || Number(b.NUTAB) - Number(a.NUTAB));
+  const valores = new Map(excecoes.map((x) => [`${x.NUTAB}:${x.CODPROD}`, lerNumero(x.VLRVENDA)]));
+
+  const preco = (codigo: string, codTab: string, visitadas: string[] = []): number | null => {
+    const daTabela = novasPrimeiro.filter((v) => v.CODTAB === codTab);
+    const propria = daTabela.find((v) => valores.has(`${v.NUTAB}:${codigo}`));
+    if (propria) {
+      const valor = valores.get(`${propria.NUTAB}:${codigo}`) ?? null;
+      return valor !== null && valor > 0 ? valor : null;
+    }
+    const origem = daTabela[0]?.CODTABORIG;
+    const percentual = lerNumero(daTabela[0]?.PERCENTUAL);
+    if (!origem || origem === codTab || percentual === null || visitadas.includes(origem)) return null;
+    const base = preco(codigo, origem, [...visitadas, codTab]);
+    return base === null ? null : Math.round(base * (100 + percentual)) / 100;
+  };
+  return preco;
+}
+
 /** Leitura sem SQL: Produto (ativos), Estoque (estoque − reservado por CODEMP) e preço vigente de cada tabela com CODTAB */
 export async function consultarSankhyaServicos(
   empresaId: number,
@@ -307,7 +338,6 @@ export async function consultarSankhyaServicos(
       .map((x) => x.registro);
   }
   const codigos = base.map((r) => r.CODPROD!);
-  const paramCodigos = codigos.map((c) => ({ valor: c, tipo: 'I' }) as const);
 
   const estoques = await lerEstoque(codigos);
   const porProduto = new Map<string, Map<string, number>>();
@@ -318,24 +348,7 @@ export async function consultarSankhyaServicos(
     porProduto.set(e.CODPROD, emps);
   }
 
-  // Preço vigente: maior NUTAB com DTVIGOR ≤ hoje para o CODTAB da tabela, depois VLRVENDA da exceção
-  const precos = new Map<string, Map<string, number | null>>();
-  for (const tabela of config.tabelas) {
-    if (!tabela.codTab) continue;
-    const versoes = await carregarRegistros(empresaId, config, cred, 'TabelaPreco', ['NUTAB', 'CODTAB', 'DTVIGOR'], 'this.CODTAB = ? AND this.DTVIGOR <= ?', [
-      { valor: tabela.codTab, tipo: 'I' },
-      { valor: hojeSankhya(), tipo: 'D' },
-    ]);
-    const nutab = Math.max(...versoes.map((v) => lerNumero(v.NUTAB) ?? -1));
-    if (nutab < 0) continue;
-    const excecoes = await carregarRegistros(empresaId, config, cred, 'Excecao', ['CODPROD', 'NUTAB', 'VLRVENDA'], `this.NUTAB = ? AND this.CODPROD IN (${marcadores(codigos.length)})`, [
-      { valor: nutab, tipo: 'I' },
-      ...paramCodigos,
-    ]);
-    const daTabela = new Map<string, number | null>();
-    for (const x of excecoes) if (x.CODPROD) daTabela.set(x.CODPROD, lerNumero(x.VLRVENDA));
-    precos.set(tabela.codigo, daTabela);
-  }
+  const precoDe = config.tabelas.some((t) => t.codTab) ? await lerPrecos(empresaId, config, cred, codigos) : () => null;
 
   const produtos: ProdutoErp[] = base.map((r) => {
     const codigo = r.CODPROD!;
@@ -349,7 +362,7 @@ export async function consultarSankhyaServicos(
       precos: {},
       estoquePorFilial,
     };
-    for (const t of config.tabelas) p.precos[t.codigo] = precos.get(t.codigo)?.get(codigo) ?? null;
+    for (const t of config.tabelas) p.precos[t.codigo] = t.codTab ? precoDe(codigo, String(t.codTab)) : null;
     return p;
   });
   return { produtos: ordenarProdutos(produtos, termo), total: achados.length, ...(totalParcial ? { totalParcial } : {}), amostra: { servicos: true, primeiroRegistro: base[0] } };
