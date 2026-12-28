@@ -8,6 +8,7 @@ export const NOMES_TIPO: Record<TipoPasso, string> = {
   menu: 'Menu',
   pergunta: 'Pergunta',
   consulta_produto: 'Consulta de produto',
+  assistente: 'Assistente de IA',
   orcamento: 'Orçamento',
   meus_orcamentos: 'Meus orçamentos',
   transferir: 'Transferir',
@@ -20,6 +21,7 @@ export const DESCRICOES_TIPO: Record<TipoPasso, string> = {
   menu: 'Mostra opções numeradas e espera a escolha',
   pergunta: 'Pergunta e guarda a resposta numa variável',
   consulta_produto: 'Busca no ERP: preço da tabela escolhida e disponível',
+  assistente: 'Entende texto livre e busca o produto (liga por número)',
   orcamento: 'Monta o orçamento, grava no Sankhya e envia o PDF',
   meus_orcamentos: 'Últimos orçamentos do instalador: reenviar PDF ou fechar pedido',
   transferir: 'Passa a conversa para a equipe',
@@ -46,6 +48,8 @@ export function novoPasso(tipo: TipoPasso, existentes: Passo[]): Passo {
     }
     case 'consulta_produto':
       return { id, nome, tipo, texto: 'Digite o código ou o nome do produto:', tabela: 'PSD', proximo: null };
+    case 'assistente':
+      return { id, nome, tipo, texto: 'Oi, {nome}! Me diga o produto que você procura.', tabela: 'PSD', proximo: null, desligado: null };
     case 'orcamento':
       return { id, nome, tipo, tabela: 'PSD', proximo: null };
     case 'meus_orcamentos':
@@ -96,6 +100,8 @@ export function removerPasso(def: Definicao, id: string): Definicao {
           return { ...p, proximo: limpar(p.proximo) };
         case 'consulta_produto':
           return { ...p, proximo: limpar(p.proximo), orcamento: p.orcamento ? limpar(p.orcamento) : p.orcamento };
+        case 'assistente':
+          return { ...p, proximo: limpar(p.proximo), desligado: limpar(p.desligado), orcamento: p.orcamento ? limpar(p.orcamento) : p.orcamento };
         case 'menu':
           return { ...p, opcoes: p.opcoes.map((o) => ({ ...o, proximo: limpar(o.proximo) })) };
         case 'horario':

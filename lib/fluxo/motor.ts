@@ -1,4 +1,4 @@
-import type { Definicao, DestinoTransferencia, EstadoFluxo, Passo, PassoConsultaProduto, PassoMenu, ProdutoConsulta } from './tipos';
+import type { Definicao, DestinoTransferencia, EstadoFluxo, Intencao, Passo, PassoAssistente, PassoConsultaProduto, PassoMenu, ProdutoConsulta } from './tipos';
 
 // Motor do fluxo do bot. Função pura: a mesma roda nas conversas do WhatsApp (lib/fluxo/executar.ts)
 // e no simulador da tela, no navegador.
@@ -11,14 +11,23 @@ export const TEXTO_CHAMANDO_ATENDENTE = 'Vou chamar um atendente para te ajudar.
 export const TEXTO_CONSULTA_INDISPONIVEL = 'O sistema de consulta de produtos está indisponível no momento.';
 export const TEXTO_VOLTAR_MENU = 'Digite *menu* para voltar ao início.';
 export const TEXTO_RODAPE_LISTA = 'Responda com o número ou faça outra busca.';
+export const TEXTO_ASSISTENTE_AJUDA = 'Me diga o código ou o nome do produto que você procura. Para falar com uma pessoa, digite *atendente*.';
+export const TEXTO_ASSISTENTE_NAO_ENTENDI = 'Não entendi. Escreva o código ou o nome do produto, ou digite *atendente* para falar com uma pessoa.';
+export const TEXTO_ASSISTENTE_SO_TEXTO = 'Por enquanto só entendo mensagens escritas. Escreva o código ou o nome do produto.';
+/** Mensagens do cliente guardadas como contexto do assistente */
+const MAX_FALAS = 5;
+/** Mídia sem legenda chega como marcador ("[imagem]", "[localização] Obra") */
+const SO_MIDIA = /^\[(imagem|áudio|vídeo|documento|figurinha|localização)\]/;
 const FUSO = 'America/Sao_Paulo';
 
 /** consultar = quem chamou busca no ERP e devolve o resultado em continuarAposConsulta (o motor é síncrono) */
+/** interpretar = quem chamou pergunta à IA o que o cliente quer e devolve em continuarAposInterpretacao */
 /** orcamento = quem chamou conduz o passo de orçamento (lib/orcamento/conversa.ts) e devolve o fim em continuarAposOrcamento */
 export type AcaoFluxo =
   | { tipo: 'transferir'; destino: DestinoTransferencia; nota?: string }
   | { tipo: 'encerrar' }
   | { tipo: 'consultar'; busca: string; tabela: string }
+  | { tipo: 'interpretar'; falas: string[] }
   | { tipo: 'orcamento'; passo: string; texto?: string };
 
 /** Como o passo de orçamento terminou: segue o fluxo, volta ao início ou passa ao vendedor com uma nota interna */
@@ -29,7 +38,7 @@ export type FimOrcamento = 'proximo' | 'menu' | { transferir: string };
  */
 export type ResultadoConsultaFluxo = { texto: string; encontrou: boolean; produtos?: ProdutoConsulta[] } | { falhou: true };
 export type ResultadoFluxo = { estado: EstadoFluxo; saidas: string[]; acao?: AcaoFluxo };
-export type ContextoFluxo = { fluxoId: number; versao: number; agora: Date; nome: string; vendedor: string | null };
+export type ContextoFluxo = { fluxoId: number; versao: number; agora: Date; nome: string; vendedor: string | null; /** Assistente de IA ligado para este número */ assistente?: boolean };
 
 /** minúsculas, sem acentos e sem espaços sobrando */
 export function normalizar(texto: string): string {
@@ -74,6 +83,7 @@ function criarExecucao(definicao: Definicao, novo: EstadoFluxo, ctx: ContextoFlu
   const chamarAtendente = (): ResultadoFluxo => {
     saidas.push(TEXTO_CHAMANDO_ATENDENTE);
     novo.passo = null;
+    delete novo.assistente;
     return { estado: novo, saidas, acao: { tipo: 'transferir', destino: { tipo: 'padrao' } } };
   };
 
@@ -83,11 +93,12 @@ function criarExecucao(definicao: Definicao, novo: EstadoFluxo, ctx: ContextoFlu
     novo.erros = 0;
     delete novo.consulta;
     delete novo.orcamento;
+    delete novo.assistente;
     for (;;) {
       const p = id ? passos.get(id) : undefined;
       if (!p) return chamarAtendente();
       // Passos que andam sozinhos têm limite: um caminho que se repete pararia aqui
-      if ((p.tipo === 'mensagem' || p.tipo === 'horario') && ++automaticos > MAX_PASSOS_AUTOMATICOS) return chamarAtendente();
+      if ((p.tipo === 'mensagem' || p.tipo === 'horario' || (p.tipo === 'assistente' && !ctx.assistente)) && ++automaticos > MAX_PASSOS_AUTOMATICOS) return chamarAtendente();
       switch (p.tipo) {
         case 'mensagem':
           saidas.push(preencher(p.texto));
@@ -104,6 +115,14 @@ function criarExecucao(definicao: Definicao, novo: EstadoFluxo, ctx: ContextoFlu
           return { estado: novo, saidas };
         case 'pergunta':
         case 'consulta_produto':
+          saidas.push(preencher(p.texto));
+          novo.passo = p.id;
+          return { estado: novo, saidas };
+        case 'assistente':
+          if (!ctx.assistente) {
+            id = p.desligado;
+            continue;
+          }
           saidas.push(preencher(p.texto));
           novo.passo = p.id;
           return { estado: novo, saidas };
@@ -156,6 +175,29 @@ export function avancar(definicao: Definicao, estado: EstadoFluxo | null, entrad
     return { estado: novo, saidas };
   };
 
+  /** Lista ou detalhe na tela: o número escolhe. null = não há escolha a fazer, é uma mensagem nova. */
+  const escolherProduto = (passo: PassoConsultaProduto | PassoAssistente, numero: number | null): ResultadoFluxo | null => {
+    const comOrcamento = Boolean(passo.orcamento);
+    const anterior = novo.consulta;
+    if (!anterior || numero === null) return null;
+    // Detalhe na tela: espera uma das opções
+    if (anterior.escolhido) {
+      if (numero === 1 && comOrcamento) {
+        novo.variaveis.produtoEscolhido = anterior.escolhido;
+        return executarDesde(passo.orcamento!);
+      }
+      if (numero === 2) return executarDesde(passo.id);
+      if (numero === 3) return executarDesde(passo.proximo);
+      return invalida(`${TEXTO_INVALIDO}\n\n${textoOpcoesProduto(comOrcamento)}`);
+    }
+    const escolhido = anterior.produtos[numero - 1];
+    if (!escolhido) return invalida(`${TEXTO_INVALIDO}\n\n${textoListaProdutos(anterior.produtos)}`);
+    novo.consulta = { produtos: anterior.produtos, escolhido: escolhido.codigo };
+    novo.erros = 0;
+    saidas.push(`${escolhido.detalhe}\n\n${textoOpcoesProduto(comOrcamento)}`);
+    return { estado: novo, saidas };
+  };
+
   if (atual!.tipo === 'menu') {
     const menu = atual as PassoMenu;
     const escolhido = normalizar(texto);
@@ -174,34 +216,29 @@ export function avancar(definicao: Definicao, estado: EstadoFluxo | null, entrad
   if (atual!.tipo === 'consulta_produto') {
     if (!texto) return invalida(`${TEXTO_RESPOSTA_VAZIA}\n\n${preencher(atual!.texto)}`);
     const consulta = atual as PassoConsultaProduto;
-    const comOrcamento = Boolean(consulta.orcamento);
-    const anterior = novo.consulta;
-    const numero = /^\d{1,2}$/.test(texto) ? Number(texto) : null;
-
-    // Detalhe na tela: espera uma das opções (texto que não é número é outra busca)
-    if (anterior?.escolhido && numero !== null) {
-      if (numero === 1 && comOrcamento) {
-        novo.variaveis.produtoEscolhido = anterior.escolhido;
-        return executarDesde(consulta.orcamento!);
-      }
-      if (numero === 2) return executarDesde(consulta.id);
-      if (numero === 3) return executarDesde(consulta.proximo);
-      return invalida(`${TEXTO_INVALIDO}\n\n${textoOpcoesProduto(comOrcamento)}`);
-    }
-    // Lista na tela: número escolhe o produto (código com mais dígitos é outra busca)
-    if (anterior && !anterior.escolhido && numero !== null) {
-      const escolhido = anterior.produtos[numero - 1];
-      if (!escolhido) return invalida(`${TEXTO_INVALIDO}\n\n${textoListaProdutos(anterior.produtos)}`);
-      novo.consulta = { produtos: anterior.produtos, escolhido: escolhido.codigo };
-      novo.erros = 0;
-      saidas.push(`${escolhido.detalhe}\n\n${textoOpcoesProduto(comOrcamento)}`);
-      return { estado: novo, saidas };
-    }
+    // Texto que não é um número curto é outra busca (código tem mais dígitos)
+    const escolha = escolherProduto(consulta, /^\d{1,2}$/.test(texto) ? Number(texto) : null);
+    if (escolha) return escolha;
 
     delete novo.consulta;
     novo.variaveis.produto = texto;
     // Continua parado neste passo até quem chamou devolver o resultado em continuarAposConsulta
     return { estado: novo, saidas, acao: { tipo: 'consultar', busca: texto, tabela: consulta.tabela } };
+  }
+
+  if (atual!.tipo === 'assistente') {
+    const passo = atual as PassoAssistente;
+    // Desligado para este número no meio da conversa
+    if (!ctx.assistente) return executarDesde(passo.desligado);
+    if (!texto || SO_MIDIA.test(texto)) return invalida(TEXTO_ASSISTENTE_SO_TEXTO);
+    const limpo = normalizar(texto);
+    if (limpo === 'atendente') return chamarAtendente();
+    const numero = /^(?:(?:o|a|n|item|numero|opcao) )?(\d{1,2})$/.exec(limpo)?.[1];
+    const escolha = escolherProduto(passo, numero ? Number(numero) : null);
+    if (escolha) return escolha;
+    const falas = [...(novo.assistente?.falas ?? []), texto].slice(-MAX_FALAS);
+    novo.assistente = { falas };
+    return { estado: novo, saidas, acao: { tipo: 'interpretar', falas } };
   }
 
   if (atual!.tipo === 'orcamento' || atual!.tipo === 'meus_orcamentos') {
@@ -210,6 +247,36 @@ export function avancar(definicao: Definicao, estado: EstadoFluxo | null, entrad
 
   // Estado parado num passo que não espera resposta (não acontece com fluxo publicado): recomeça
   return executarDesde(definicao.inicio);
+}
+
+/** Segue o fluxo depois que a IA (ou o modo simples) disse o que o cliente quer. Só o sistema escreve a resposta. */
+export function continuarAposInterpretacao(definicao: Definicao, estado: EstadoFluxo, intencao: Intencao, ctx: ContextoFluxo): ResultadoFluxo {
+  const novo: EstadoFluxo = { ...estado, variaveis: { ...estado.variaveis }, atualizadoEm: ctx.agora.toISOString() };
+  const saidas: string[] = [];
+  const { passos, chamarAtendente, executarDesde } = criarExecucao(definicao, novo, ctx, saidas);
+  const passo = estado.passo ? passos.get(estado.passo) : undefined;
+  if (!passo || passo.tipo !== 'assistente') return executarDesde(definicao.inicio);
+
+  if (intencao.tipo === 'nao_entendi') {
+    novo.erros += 1;
+    if (novo.erros >= 2) return chamarAtendente();
+    saidas.push(TEXTO_ASSISTENTE_NAO_ENTENDI);
+    return { estado: novo, saidas };
+  }
+  novo.erros = 0;
+  switch (intencao.tipo) {
+    case 'buscar':
+      delete novo.consulta;
+      novo.variaveis.produto = intencao.busca;
+      return { estado: novo, saidas, acao: { tipo: 'consultar', busca: intencao.busca, tabela: passo.tabela } };
+    case 'orcamento':
+      return passo.orcamento ? executarDesde(passo.orcamento) : chamarAtendente();
+    case 'atendente':
+      return chamarAtendente();
+    case 'saudacao':
+      saidas.push(TEXTO_ASSISTENTE_AJUDA);
+      return { estado: novo, saidas };
+  }
 }
 
 /**
@@ -222,7 +289,7 @@ export function continuarAposConsulta(definicao: Definicao, estado: EstadoFluxo,
   const saidas: string[] = [];
   const { passos, chamarAtendente, executarDesde } = criarExecucao(definicao, novo, ctx, saidas);
   const passo = estado.passo ? passos.get(estado.passo) : undefined;
-  if (!passo || passo.tipo !== 'consulta_produto') return executarDesde(definicao.inicio);
+  if (!passo || (passo.tipo !== 'consulta_produto' && passo.tipo !== 'assistente')) return executarDesde(definicao.inicio);
 
   if ('falhou' in resultado) {
     saidas.push(TEXTO_CONSULTA_INDISPONIVEL);

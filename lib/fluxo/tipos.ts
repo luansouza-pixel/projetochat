@@ -42,6 +42,19 @@ export type PassoOrcamento = PassoBase & { tipo: 'orcamento'; tabela: string; pr
 /** Últimos 5 orçamentos enviados do número, com "Reenviar PDF" e "Quero fechar pedido" */
 export type PassoMeusOrcamentos = PassoBase & { tipo: 'meus_orcamentos'; proximo: string | null };
 
+/**
+ * Assistente de IA: o cliente escreve livremente e a IA diz só o que ele quer (Intencao); o resto é a consulta de produto.
+ * Vale para números com o assistente ligado; os outros seguem por `desligado` sem ver este passo.
+ */
+export type PassoAssistente = PassoBase & {
+  tipo: 'assistente';
+  texto: string;
+  tabela: string;
+  proximo: string | null;
+  desligado: string | null;
+  orcamento?: string | null;
+};
+
 export type Passo =
   | PassoMensagem
   | PassoMenu
@@ -50,6 +63,7 @@ export type Passo =
   | PassoHorario
   | PassoEncerrar
   | PassoConsultaProduto
+  | PassoAssistente
   | PassoOrcamento
   | PassoMeusOrcamentos;
 export type TipoPasso = Passo['tipo'];
@@ -68,6 +82,8 @@ export type EstadoFluxo = {
   atualizadoEm: string;
   /** Passo de consulta: produtos da última busca (lista) e o escolhido (detalhe com as opções) */
   consulta?: { produtos: ProdutoConsulta[]; escolhido?: string };
+  /** Passo do assistente: últimas mensagens do cliente (contexto da IA) */
+  assistente?: { falas: string[] };
   /** Passos de orçamento: onde a conversa está (formato de lib/orcamento/conversa.ts) */
   orcamento?: unknown;
 };
@@ -78,6 +94,6 @@ export type ProdutoConsulta = { codigo: string; nome: string; unidade: string | 
 /** O que o cliente quis dizer numa mensagem livre (lib/assistente/interpretar.ts). A IA só classifica: nunca escreve a resposta. */
 export type Intencao = { tipo: 'buscar'; busca: string } | { tipo: 'saudacao' | 'orcamento' | 'atendente' | 'nao_entendi' };
 
-export const TIPOS_PASSO: TipoPasso[] = ['mensagem', 'menu', 'pergunta', 'consulta_produto', 'orcamento', 'meus_orcamentos', 'transferir', 'horario', 'encerrar'];
+export const TIPOS_PASSO: TipoPasso[] = ['mensagem', 'menu', 'pergunta', 'consulta_produto', 'assistente', 'orcamento', 'meus_orcamentos', 'transferir', 'horario', 'encerrar'];
 /** produto = último texto procurado num passo de consulta */
 export const VARIAVEIS_RESERVADAS = ['nome', 'vendedor', 'produto'];

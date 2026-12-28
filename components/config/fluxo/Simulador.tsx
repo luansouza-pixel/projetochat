@@ -28,7 +28,7 @@ async function orcamentoSimulado(corpo: { passo: unknown; texto?: string; variav
   return api<{ saidas: string[]; subestado: unknown; fim: FimOrcamento | null }>('/api/fluxos/orcamento-simulado', { corpo });
 }
 
-function descreverAcao(acao: Exclude<AcaoFluxo, { tipo: 'consultar' | 'orcamento' }>, variaveis: Record<string, string>, departamentos: Departamento[]): string {
+function descreverAcao(acao: Exclude<AcaoFluxo, { tipo: 'consultar' | 'interpretar' | 'orcamento' }>, variaveis: Record<string, string>, departamentos: Departamento[]): string {
   if (acao.tipo === 'encerrar') return '→ Conversa encerrada.';
   if (acao.nota) return `→ Transferida para o vendedor. Nota: ${acao.nota}`;
   const d = acao.destino;
@@ -101,7 +101,7 @@ export function Simulador({ fluxoId, definicao, departamentos }: Props) {
         r = continuarAposOrcamento(definicao, r.estado, o.fim, ctx);
         novas.push(...r.saidas.map(balao));
       }
-      const fim = r.acao && r.acao.tipo !== 'consultar' && r.acao.tipo !== 'orcamento' ? r.acao : null;
+      const fim = r.acao && r.acao.tipo !== 'consultar' && r.acao.tipo !== 'interpretar' && r.acao.tipo !== 'orcamento' ? r.acao : null;
       if (fim) {
         novas.push({ de: 'sistema', texto: descreverAcao(fim, r.estado.variaveis, departamentos) });
         novas.push({ de: 'sistema', texto: 'Fim da simulação. Envie outra mensagem para recomeçar.' });
