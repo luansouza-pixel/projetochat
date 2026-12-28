@@ -44,6 +44,7 @@ export const camposAutorizado = {
   tipo: true,
   codParc: true,
   testador: true,
+  assistente: true,
   ativo: true,
   ativadoEm: true,
   observacao: true,

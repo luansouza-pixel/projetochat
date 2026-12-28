@@ -1,6 +1,7 @@
 import { beforeEach, expect, test } from 'vitest';
 import { prisma } from '../lib/prisma';
 import handlerAutorizado from '../pages/api/autorizados/[id]';
+import handlerAutorizados from '../pages/api/autorizados/index';
 import { autorizarNumero, chamarRota, criarEmpresaTeste, limparBanco, sessaoAdmin } from './banco';
 
 beforeEach(limparBanco);
@@ -71,4 +72,19 @@ test('marca e desmarca o número como testador de orçamento', async () => {
 
   const desligar = await chamarRota(handlerAutorizado, { metodo: 'PUT', query: { id }, corpo: { testador: false }, token });
   expect((desligar.corpo as { autorizado: { testador: boolean } }).autorizado.testador).toBe(false);
+});
+
+test('assistente de IA começa desligado, liga pela edição e não muda quando o campo não vem', async () => {
+  const { token } = await cenario();
+  const novo = await chamarRota(handlerAutorizados, { metodo: 'POST', corpo: { nome: 'Maria', telefone: '(11) 96666-5555' }, token });
+  expect(novo.status).toBe(201);
+  const criado = (novo.corpo as { autorizado: { id: number; assistente: boolean } }).autorizado;
+  expect(criado.assistente).toBe(false);
+  const editar = async (corpo: object) =>
+    ((await chamarRota(handlerAutorizado, { metodo: 'PUT', query: { id: String(criado.id) }, corpo, token })).corpo as { autorizado: { assistente: boolean } }).autorizado.assistente;
+  expect(await editar({ assistente: true })).toBe(true);
+  expect(await editar({ nome: 'Maria Silva' })).toBe(true);
+  expect(await editar({ assistente: false })).toBe(false);
+  const ligado = await chamarRota(handlerAutorizados, { metodo: 'POST', corpo: { nome: 'Rui', telefone: '(11) 95555-4444', assistente: true }, token });
+  expect((ligado.corpo as { autorizado: { assistente: boolean } }).autorizado.assistente).toBe(true);
 });

@@ -507,6 +507,8 @@ model NumeroAutorizado {
   tentativasCodigo Int            @default(0)
   /// Pode usar o passo de orçamento enquanto a Integração ERP está em modo de teste
   testador         Boolean        @default(false)
+  /// Assistente de IA responde o que este número escrever (passo "assistente" do fluxo)
+  assistente       Boolean        @default(false)
   criadoEm         DateTime       @default(now())
   atualizadoEm     DateTime       @updatedAt
 
