@@ -6,6 +6,7 @@ import { prisma } from '../lib/prisma';
 import handlerDepartamentos from '../pages/api/departamentos';
 import handlerFluxos from '../pages/api/fluxos';
 import handlerFluxo from '../pages/api/fluxos/[id]';
+import handlerAssistenteSimulado from '../pages/api/fluxos/assistente-simulado';
 import { chamarRota, criarEmpresaTeste, limparBanco, sessaoAdmin } from './banco';
 
 beforeEach(limparBanco);
@@ -161,4 +162,16 @@ test('quem edita fluxos lista os departamentos (destino das transferências)', a
   const r = await chamarRota(handlerDepartamentos, { metodo: 'GET', token: tokenFluxos });
   expect(r.status).toBe(200);
   expect((r.corpo as { nome: string }[]).map((d) => d.nome)).toEqual(['Vendas']);
+});
+
+test('assistente no simulador: devolve o que foi entendido e recusa entrada inválida', async () => {
+  vi.stubEnv('GEMINI_API_KEY', '');
+  const { token, empresaId } = await cenario();
+  const pedir = (falas: unknown, t = token) => chamarRota(handlerAssistenteSimulado, { metodo: 'POST', corpo: { falas }, token: t });
+  expect(await pedir(['tem cabo pp?'])).toMatchObject({ status: 200, corpo: { tipo: 'buscar', busca: 'cabo pp' } });
+  for (const falas of [[], ['1', '2', '3', '4', '5', '6'], ['ok', 3], ['  '], ['x'.repeat(501)], 'cabo', undefined]) {
+    expect(await pedir(falas)).toMatchObject({ status: 400, corpo: { erro: 'Mensagem inválida.' } });
+  }
+  expect((await pedir(['cabo'], await sessaoCom(empresaId, ['atendimento.ver']))).status).toBe(403);
+  vi.unstubAllEnvs();
 });

@@ -38,7 +38,7 @@ function lerDestino(valor: string): DestinoTransferencia {
 // Coluna do meio: campos do passo selecionado, conforme o tipo.
 export function EditorPasso({ passo, passos, departamentos, aoMudar }: Props) {
   const { cores } = useUi();
-  const { dados: erp } = useDados<{ ativo: boolean; configurada: boolean; tabelas: TabelaPreco[] }>(passo.tipo === 'consulta_produto' || passo.tipo === 'orcamento' ? '/api/erp/tabelas' : null);
+  const { dados: erp } = useDados<{ ativo: boolean; configurada: boolean; tabelas: TabelaPreco[] }>(passo.tipo === 'consulta_produto' || passo.tipo === 'assistente' || passo.tipo === 'orcamento' ? '/api/erp/tabelas' : null);
   const variaveis = passos.flatMap((p) => (p.tipo === 'pergunta' && p.variavel ? [`{${p.variavel}}`] : []));
   const dica = `Pode usar {nome} (nome do cadastro), {vendedor} (vendedor do cadastro)${variaveis.length ? ` e as respostas: ${variaveis.join(', ')}` : ''}.`;
 
@@ -158,6 +158,27 @@ export function EditorPasso({ passo, passos, departamentos, aoMudar }: Props) {
           <p style={{ fontSize: 11, color: cores.textMuted, margin: '-6px 0 12px' }}>
             Vários produtos: o bot manda uma lista numerada. Um produto: código, nome, preço de referência desta tabela e disponível, com as opções <b>Nova consulta</b> e <b>Menu</b>. Não encontrou: pede outro texto (o instalador pode digitar <b>menu</b> para voltar). ERP fora do ar: avisa e passa para o departamento padrão. O texto procurado fica em {'{produto}'}.
           </p>
+          <Selecao rotulo="Opção “Adicionar ao orçamento” leva para" value={passo.orcamento ?? ''} onChange={(e) => aoMudar({ ...passo, orcamento: e.target.value || null })}>
+            <option value="">— sem essa opção —</option>
+            {passosDeOrcamento.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.nome || p.id}
+              </option>
+            ))}
+          </Selecao>
+          {seletorProximo('Opção “Menu” vai para', passo.proximo, (proximo) => aoMudar({ ...passo, proximo }))}
+        </>
+      )}
+
+      {passo.tipo === 'assistente' && (
+        <>
+          {campoTexto('Texto de abertura', passo.texto, (texto) => aoMudar({ ...passo, texto }))}
+          {seletorTabela(passo.tabela, (tabela) => aoMudar({ ...passo, tabela }))}
+          {avisoErpDesligado}
+          <p style={{ fontSize: 11, color: cores.textMuted, margin: '-6px 0 12px' }}>
+            O instalador escreve do jeito dele e a IA identifica o produto; preço e estoque vêm sempre do ERP. Se ele pedir uma pessoa, ou o bot não entender duas vezes seguidas, a conversa vai para o departamento padrão. Só vale para números com <b>Assistente de IA</b> ligado em Números autorizados.
+          </p>
+          {seletorProximo('Com o assistente desligado vai para', passo.desligado, (desligado) => aoMudar({ ...passo, desligado }))}
           <Selecao rotulo="Opção “Adicionar ao orçamento” leva para" value={passo.orcamento ?? ''} onChange={(e) => aoMudar({ ...passo, orcamento: e.target.value || null })}>
             <option value="">— sem essa opção —</option>
             {passosDeOrcamento.map((p) => (

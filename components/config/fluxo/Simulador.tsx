@@ -3,8 +3,8 @@ import { api, useDados } from '../../../lib/cliente';
 import { tabelaDoEstado } from '../../../lib/erp/mapear';
 import type { ProdutoErp, TabelaPreco } from '../../../lib/erp/tipos';
 import { montarResultadoConsulta } from '../../../lib/fluxo/consulta';
-import { avancar, continuarAposConsulta, continuarAposOrcamento, type AcaoFluxo, type FimOrcamento, type ResultadoConsultaFluxo, type ResultadoFluxo } from '../../../lib/fluxo/motor';
-import type { Definicao, EstadoFluxo } from '../../../lib/fluxo/tipos';
+import { avancar, continuarAposConsulta, continuarAposInterpretacao, continuarAposOrcamento, type AcaoFluxo, type FimOrcamento, type ResultadoConsultaFluxo, type ResultadoFluxo } from '../../../lib/fluxo/motor';
+import type { Definicao, EstadoFluxo, Intencao } from '../../../lib/fluxo/tipos';
 import { Botao, useUi } from '../../ui';
 import type { Departamento } from './ConfigFluxo';
 
@@ -27,6 +27,14 @@ async function consultar(busca: string, tabela: string, uf: string): Promise<{ r
 async function orcamentoSimulado(corpo: { passo: unknown; texto?: string; variaveis: Record<string, string>; subestado: unknown; uf: string }) {
   return api<{ saidas: string[]; subestado: unknown; fim: FimOrcamento | null }>('/api/fluxos/orcamento-simulado', { corpo });
 }
+
+const ENTENDEU: Record<Intencao['tipo'], string> = {
+  buscar: 'buscar',
+  saudacao: 'saudação',
+  orcamento: 'quer um orçamento',
+  atendente: 'quer falar com uma pessoa',
+  nao_entendi: 'não entendeu a mensagem',
+};
 
 function descreverAcao(acao: Exclude<AcaoFluxo, { tipo: 'consultar' | 'interpretar' | 'orcamento' }>, variaveis: Record<string, string>, departamentos: Departamento[]): string {
   if (acao.tipo === 'encerrar') return '→ Conversa encerrada.';
@@ -62,6 +70,9 @@ export function Simulador({ fluxoId, definicao, departamentos }: Props) {
   const [ufEscolhida, setUf] = useState<string | null>(null);
   const uf = ufEscolhida ?? estados[0] ?? '';
 
+  const temAssistente = definicao.passos.some((p) => p.tipo === 'assistente');
+  const [assistente, setAssistente] = useState(true);
+
   const [consultando, setConsultando] = useState(false);
 
   const enviar = async () => {
@@ -72,8 +83,16 @@ export function Simulador({ fluxoId, definicao, departamentos }: Props) {
     const balao = (t: string): Linha => ({ de: 'bot', texto: t });
     let novas: Linha[] = [{ de: 'voce', texto: conteudo }];
     try {
-      const ctx = { fluxoId, versao: 0, agora, ...CONTEXTO };
+      const ctx = { fluxoId, versao: 0, agora, ...CONTEXTO, assistente };
       let r: ResultadoFluxo = avancar(definicao, estado, { texto: conteudo }, ctx);
+      if (r.acao?.tipo === 'interpretar') {
+        setLinhas((l) => [...l, ...novas]);
+        novas = [];
+        setConsultando(true);
+        const intencao = await api<Intencao>('/api/fluxos/assistente-simulado', { corpo: { falas: r.acao.falas } });
+        novas.push({ de: 'sistema', texto: `IA entendeu: ${ENTENDEU[intencao.tipo]}${intencao.tipo === 'buscar' ? ` “${intencao.busca}”` : ''}` });
+        r = continuarAposInterpretacao(definicao, r.estado, intencao, ctx);
+      }
       const pedido = r.acao?.tipo === 'consultar' ? r.acao : null;
       if (pedido) {
         // Mostra o que já saiu e avisa que está consultando; a resposta do ERP chega depois
@@ -82,7 +101,6 @@ export function Simulador({ fluxoId, definicao, departamentos }: Props) {
         novas = [];
         setConsultando(true);
         const { resultado, erro } = await consultar(pedido.busca, pedido.tabela, uf);
-        setConsultando(false);
         if (erro) novas.push({ de: 'sistema', texto: `ERP: ${erro}` });
         r = continuarAposConsulta(definicao, r.estado, resultado, ctx);
       }
@@ -110,6 +128,8 @@ export function Simulador({ fluxoId, definicao, departamentos }: Props) {
     } catch (e) {
       novas.push({ de: 'sistema', texto: `O fluxo travou aqui (${(e as Error).message}). Corrija o passo e tente de novo.` });
       setEstado(null);
+    } finally {
+      setConsultando(false);
     }
     setLinhas((l) => [...l, ...novas]);
   };
@@ -166,6 +186,12 @@ export function Simulador({ fluxoId, definicao, departamentos }: Props) {
           />
           <Botao onClick={enviar} disabled={consultando}>{consultando ? '…' : 'Enviar'}</Botao>
         </div>
+        {temAssistente && (
+          <label style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 8, fontSize: 11, color: cores.textMuted }}>
+            <input type="checkbox" checked={assistente} onChange={(e) => setAssistente(e.target.checked)} />
+            Assistente de IA ligado para este número
+          </label>
+        )}
         {estados.length > 0 && (
           <label style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 8, fontSize: 11, color: cores.textMuted }}>
             Filial do cliente em
