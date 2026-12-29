@@ -59,7 +59,8 @@ export function UiProvider({ children }: { children: React.ReactNode }) {
     <UiContext.Provider value={{ cores, temaEscuro, alternarTema, isMobile, avisar }}>
       <style>{`:root{${variaveisCss(cores)};color-scheme:${temaEscuro ? 'dark' : 'light'}}`}</style>
       {children}
-      <div style={{ position: 'fixed', bottom: 20, right: 20, display: 'flex', flexDirection: 'column', gap: 8, zIndex: 2000, maxWidth: 360 }}>
+      {/* no topo e no meio: embaixo cobriria o campo de mensagem e o botão de enviar */}
+      <div role="status" style={{ position: 'fixed', top: 14, left: '50%', transform: 'translateX(-50%)', display: 'flex', flexDirection: 'column', gap: 8, zIndex: 2000, width: 'max-content', maxWidth: 'min(360px, calc(100vw - 32px))' }}>
         {avisos.map((a) => (
           <div
             key={a.id}
@@ -111,7 +112,6 @@ export function estiloCampo(cores: Cores): React.CSSProperties {
     backgroundColor: cores.bgHover,
     color: cores.textMain,
     fontSize: 14,
-    outline: 'none',
   };
 }
 

@@ -19,10 +19,14 @@ export type ConversaLista = {
   departamento: { id: number; nome: string } | null;
   filial: { id: number; nome: string } | null;
   canal: { id: number; nome: string; numero: string } | null;
+  /** Orçamento em montagem, gravando ou com erro */
+  aguardandoOrcamento: boolean;
 };
 
 export type ConversaDetalhe = ConversaLista & {
   resumo: string | null;
+  /** Em atendimento e o canal tem fluxo do bot publicado */
+  podeRetomarBot: boolean;
   contato: ConversaLista['contato'] & { email: string | null; documento: string | null; notas: string | null };
 };
 

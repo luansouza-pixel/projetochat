@@ -121,7 +121,7 @@ export function TelaEstoque() {
         </Painel>
       </div>
       {painelAberto && !isMobile && (
-        <div style={{ width: 340, flexShrink: 0, backgroundColor: cores.bgPanel, border: `1px solid ${cores.border}`, borderRadius: 12, padding: 16, position: 'sticky', top: 0 }}>{painel}</div>
+        <div className="fc-cartao" style={{ width: 340, flexShrink: 0, padding: 16, position: 'sticky', top: 0 }}>{painel}</div>
       )}
       {painelAberto && isMobile && (
         <Modal titulo="Orçamento" aoFechar={() => setPainelAberto(false)}>

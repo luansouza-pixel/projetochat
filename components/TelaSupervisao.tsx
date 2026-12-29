@@ -22,8 +22,8 @@ export function TelaSupervisao() {
 
   const kpis = [
     { rotulo: 'Na fila', valor: dados.fila, cor: cores.warning },
-    { rotulo: 'Em atendimento', valor: dados.ativos, cor: cores.accent },
-    { rotulo: 'No bot', valor: dados.bot, cor: cores.interno },
+    { rotulo: 'Em atendimento', valor: dados.ativos, cor: cores.accentTexto },
+    { rotulo: 'No bot', valor: dados.bot, cor: cores.bot },
     { rotulo: 'Finalizados hoje', valor: dados.finalizadasHoje, cor: cores.success },
     { rotulo: 'Mensagens hoje', valor: dados.mensagensHoje, cor: cores.textMain },
     { rotulo: 'Espera média hoje', valor: `${dados.esperaMediaMin} min`, cor: cores.textMain },
@@ -33,9 +33,9 @@ export function TelaSupervisao() {
     <div style={{ height: '100%', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 20 }}>
       <div style={{ display: 'grid', gridTemplateColumns: isMobile ? 'repeat(2, 1fr)' : 'repeat(6, 1fr)', gap: 12 }}>
         {kpis.map((k) => (
-          <div key={k.rotulo} style={{ backgroundColor: cores.bgPanel, border: `1px solid ${cores.border}`, borderRadius: 12, padding: 16 }}>
-            <div style={{ fontSize: 12, color: cores.textMuted, marginBottom: 6 }}>{k.rotulo}</div>
-            <div style={{ fontSize: 26, fontWeight: 700, color: k.cor }}>{k.valor}</div>
+          <div key={k.rotulo} className="fc-cartao" style={{ padding: 16 }}>
+            <div style={{ fontSize: 12, fontWeight: 500, color: cores.textMuted, marginBottom: 6 }}>{k.rotulo}</div>
+            <div className="fc-num" style={{ fontSize: 26, fontWeight: 700, letterSpacing: -0.5, color: k.cor }}>{k.valor}</div>
           </div>
         ))}
       </div>

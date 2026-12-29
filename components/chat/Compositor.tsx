@@ -1,5 +1,6 @@
-import React, { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import React, { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { acaoDoEnvio, ACEITOS, enviarArquivo, formatarTamanho, LIMITE_UPLOAD_CLIENTE, MSG_ARQUIVO_GRANDE, type ArquivoResumo } from '../../lib/arquivosCliente';
+import { filtrarRespostas, type RespostaRapida } from '../../lib/respostasRapidas';
 import type { Localizacao } from '../../lib/whatsapp/tipos';
 import { Icones } from '../Icones';
 import { useUi } from '../ui';
@@ -20,12 +21,18 @@ function BotaoIcone({ rotulo, dica, ativo, onClick, children }: { rotulo: string
       title={dica ?? rotulo}
       onClick={onClick}
       disabled={!ativo}
-      style={{ background: 'none', border: 'none', borderRadius: 8, cursor: ativo ? 'pointer' : 'not-allowed', color: cores.textMuted, padding: 6, display: 'flex', opacity: ativo ? 1 : 0.4 }}
+      style={{ background: 'none', border: 'none', borderRadius: 8, cursor: ativo ? 'pointer' : 'not-allowed', color: cores.textMuted, padding: 10, display: 'flex', opacity: ativo ? 1 : 0.4 }}
     >
       {children}
     </button>
   );
 }
+
+/** O que os botões rápidos do chat podem fazer no campo */
+export type ControleCompositor = { inserir: (texto: string) => void; abrirRespostas: () => void };
+
+const SEM_RESPOSTAS: RespostaRapida[] = [];
+const ALTURA_MAXIMA = 150;
 
 type Pendente = { arquivo: File; previa: string | null };
 
@@ -36,6 +43,9 @@ export function Compositor({
   somenteTexto = false,
   estiloCampo,
   antes,
+  barra,
+  respostas = SEM_RESPOSTAS,
+  controle,
   areaRef,
   aoEnviarTexto,
   aoEnviarArquivo,
@@ -50,6 +60,11 @@ export function Compositor({
   estiloCampo?: React.CSSProperties;
   /** Botões extras à esquerda (ex.: nota interna) */
   antes?: React.ReactNode;
+  /** Linha de botões rápidos acima do campo (produto, orçamento, respostas) */
+  barra?: React.ReactNode;
+  /** Respostas rápidas: "/" no campo abre a lista */
+  respostas?: RespostaRapida[];
+  controle?: React.Ref<ControleCompositor>;
   /** Área de mensagens onde também se pode soltar arquivos */
   areaRef?: React.RefObject<HTMLElement | null>;
   aoEnviarTexto: (texto: string) => Promise<boolean>;
@@ -65,6 +80,11 @@ export function Compositor({
   const [arrastando, setArrastando] = useState(false);
   const seletor = useRef<HTMLInputElement>(null);
   const raiz = useRef<HTMLDivElement>(null);
+  const campo = useRef<HTMLTextAreaElement>(null);
+  // Lista de respostas: aberta pelo botão, ou por "/" no campo (Esc fecha até o texto mudar)
+  const [listaPeloBotao, setListaPeloBotao] = useState(false);
+  const [fechadaEm, setFechadaEm] = useState<string | null>(null);
+  const [marcada, setMarcada] = useState(0);
   // Só o navegador sabe se a página é segura; no servidor o botão nasce liberado
   const gravacaoPossivel = useSyncExternalStore(semAssinatura, podeGravar, () => true);
   const anexosLiberados = !desativado && !somenteTexto;
@@ -137,6 +157,60 @@ export function Compositor({
     if (somenteTexto && pendente) setPendente(null);
   }
 
+  // O campo cresce com o texto, até um limite
+  useLayoutEffect(() => {
+    const el = campo.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${Math.min(el.scrollHeight + 2, ALTURA_MAXIMA)}px`;
+  }, [texto, gravando]);
+
+  const acrescentar = (novo: string) => {
+    // Um "/atalho" digitado é trocado; qualquer outro texto fica, com o novo embaixo
+    setTexto((atual) => (atual.trim() && filtrarRespostas(atual, SEM_RESPOSTAS) === null ? `${atual.trimEnd()}\n\n${novo}` : novo));
+    setListaPeloBotao(false);
+    campo.current?.focus();
+  };
+  useImperativeHandle(controle, () => ({
+    inserir: acrescentar,
+    abrirRespostas: () => {
+      setMarcada(0);
+      setListaPeloBotao((aberta) => !aberta);
+      campo.current?.focus();
+    },
+  }));
+
+  const usaRespostas = !desativado && !somenteTexto;
+  const filtradas = usaRespostas && respostas.length && fechadaEm !== texto ? filtrarRespostas(texto, respostas) : null;
+  const opcoes = filtradas ?? (usaRespostas && listaPeloBotao ? respostas : null);
+  const escolhida = opcoes?.length ? opcoes[Math.min(marcada, opcoes.length - 1)] : null;
+
+  const teclas = (e: React.KeyboardEvent) => {
+    if (e.nativeEvent.isComposing) return;
+    if (opcoes && e.key === 'Escape') {
+      e.preventDefault();
+      setListaPeloBotao(false);
+      setFechadaEm(texto);
+      return;
+    }
+    if (opcoes?.length && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
+      e.preventDefault();
+      setMarcada((m) => (Math.min(m, opcoes.length - 1) + (e.key === 'ArrowDown' ? 1 : -1) + opcoes.length) % opcoes.length);
+      return;
+    }
+    if (escolhida && (e.key === 'Enter' || e.key === 'Tab') && !e.shiftKey) {
+      e.preventDefault();
+      acrescentar(escolhida.texto);
+      return;
+    }
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault();
+      // "/atalho" que não existe não vai para o cliente por engano (Esc fecha a lista e libera o envio)
+      if (filtradas) return;
+      enviar();
+    }
+  };
+
   const enviar = () => {
     const acao = acaoDoEnvio({ pendente: pendente && { name: pendente.arquivo.name, type: pendente.arquivo.type }, somenteTexto, texto });
     if (acao.tipo === 'arquivo' && pendente) {
@@ -148,7 +222,31 @@ export function Compositor({
   const pendenteAudio = !!pendente?.arquivo.type.startsWith('audio/');
 
   return (
-    <div ref={raiz} style={{ display: 'flex', flexDirection: 'column', gap: 8, outline: arrastando ? `2px dashed ${cor}` : 'none', outlineOffset: 4, borderRadius: 12 }}>
+    <div ref={raiz} style={{ position: 'relative', display: 'flex', flexDirection: 'column', gap: 8, outline: arrastando ? `2px dashed ${cor}` : 'none', outlineOffset: 4, borderRadius: 12 }}>
+      {opcoes && !gravando && (
+        <div role="listbox" aria-label="Respostas rápidas" style={{ position: 'absolute', left: 0, right: 0, bottom: '100%', marginBottom: 8, maxHeight: 280, overflowY: 'auto', backgroundColor: cores.bgPanel, border: `1px solid ${cores.border}`, borderRadius: 10, boxShadow: 'var(--sombra-flutuante)', zIndex: 5 }}>
+          {opcoes.length === 0 && <p style={{ margin: 0, padding: 14, fontSize: 13, color: cores.textMuted }}>{respostas.length ? 'Nenhuma resposta com esse atalho.' : 'Nenhuma resposta cadastrada. O gestor cadastra em Configurações → Respostas rápidas.'}</p>}
+          {opcoes.map((r) => (
+            <div
+              key={r.id}
+              role="option"
+              aria-selected={r === escolhida}
+              ref={r === escolhida ? (el) => el?.scrollIntoView({ block: 'nearest' }) : undefined}
+              className="fc-linha"
+              onMouseDown={(e) => {
+                e.preventDefault();
+                acrescentar(r.texto);
+              }}
+              style={{ padding: '9px 14px', cursor: 'pointer', borderBottom: `1px solid ${cores.border}` }}
+            >
+              <div style={{ fontWeight: 600, fontSize: 13, color: cores.accentTexto }}>/{r.atalho}</div>
+              <div className="fc-elipse" style={{ fontSize: 12, color: cores.textMuted }}>{r.texto}</div>
+            </div>
+          ))}
+        </div>
+      )}
+      {barra && !gravando && <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>{barra}</div>}
+
       {pendente && (
         <div style={{ display: 'flex', alignItems: 'center', gap: 12, padding: 10, borderRadius: 10, border: `1px solid ${cores.border}`, backgroundColor: cores.bgHover }}>
           {pendente.previa ? (
@@ -169,7 +267,7 @@ export function Compositor({
         </div>
       )}
 
-      <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+      <div style={{ display: 'flex', gap: 4, alignItems: 'flex-end' }}>
         {antes}
         {!somenteTexto && !gravando && (
           <>
@@ -202,11 +300,19 @@ export function Compositor({
           />
         ) : (
           <>
-            <input
-              type="text"
+            <textarea
+              ref={campo}
+              rows={1}
+              aria-label="Mensagem"
               value={texto}
-              onChange={(e) => setTexto(e.target.value)}
-              onKeyDown={(e) => e.key === 'Enter' && !e.shiftKey && enviar()}
+              onChange={(e) => {
+                setTexto(e.target.value);
+                setMarcada(0);
+                setFechadaEm(null);
+                setListaPeloBotao(false);
+              }}
+              onBlur={() => setListaPeloBotao(false)}
+              onKeyDown={teclas}
               onPaste={(e) => {
                 const arquivo = Array.from(e.clipboardData.files)[0];
                 if (arquivo && anexosLiberados) {
@@ -216,14 +322,15 @@ export function Compositor({
               }}
               disabled={desativado || pendenteAudio}
               placeholder={pendente ? (pendenteAudio ? 'Áudio não leva legenda' : 'Legenda (opcional)...') : placeholder}
-              style={{ flex: 1, minWidth: 0, padding: '12px 16px', borderRadius: 24, border: `1px solid ${cores.border}`, fontSize: 14, outline: 'none', backgroundColor: cores.bgHover, color: cores.textMain, ...estiloCampo }}
+              style={{ flex: 1, minWidth: 0, boxSizing: 'border-box', maxHeight: ALTURA_MAXIMA, marginLeft: 4, padding: '9px 12px', borderRadius: 10, border: `1px solid ${cores.border}`, fontSize: 14, lineHeight: 1.45, resize: 'none', backgroundColor: cores.bgHover, color: cores.textMain, ...estiloCampo }}
             />
             <button
               type="button"
               aria-label="Enviar"
               onClick={enviar}
               disabled={enviando || desativado}
-              style={{ width: 42, height: 42, flexShrink: 0, backgroundColor: cor, color: '#FFF', border: 'none', borderRadius: '50%', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', opacity: enviando || desativado ? 0.6 : 1 }}
+              className="fc-botao"
+              style={{ width: 40, height: 40, flexShrink: 0, marginLeft: 4, backgroundColor: cor, color: '#FFF', border: 'none', borderRadius: 10, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', opacity: enviando || desativado ? 0.6 : 1 }}
             >
               {Icones.enviar}
             </button>

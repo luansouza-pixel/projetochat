@@ -63,7 +63,7 @@ export function ChatInterno({ colega, aoVoltar, aoLer }: { colega: UsuarioResumo
               <span style={{ fontSize: 11, color: cores.textMuted, marginBottom: 4, padding: '0 4px', fontWeight: 600 }}>
                 {m.remetente.nome} • {formatarHora(m.criadoEm)}
               </span>
-              <div style={{ padding: '11px 15px', borderRadius: 14, backgroundColor: minha ? cores.interno : cores.bgChatContato, color: minha ? '#FFF' : cores.textMain, maxWidth: isMobile ? '86%' : '68%', lineHeight: 1.5, fontSize: 14, wordBreak: 'break-word', border: minha ? 'none' : `1px solid ${cores.border}` }}>
+              <div style={{ padding: '11px 15px', borderRadius: 14, backgroundColor: minha ? cores.internoFundo : cores.bgChatContato, color: minha ? '#FFF' : cores.textMain, maxWidth: isMobile ? '86%' : '68%', lineHeight: 1.5, fontSize: 14, wordBreak: 'break-word', border: minha ? 'none' : `1px solid ${cores.border}` }}>
                 <ConteudoMensagem mensagem={m} corTexto={minha ? '#FFF' : cores.textMain} />
               </div>
             </div>
@@ -74,7 +74,7 @@ export function ChatInterno({ colega, aoVoltar, aoLer }: { colega: UsuarioResumo
 
       <div style={{ padding: isMobile ? '10px 12px' : '14px 20px', backgroundColor: cores.bgPanel, borderTop: `1px solid ${cores.border}` }}>
         <Compositor
-          cor={cores.interno}
+          cor={cores.internoFundo}
           areaRef={areaRef}
           placeholder="Mensagem interna..."
           aoEnviarTexto={(texto) => enviar({ texto })}

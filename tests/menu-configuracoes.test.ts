@@ -9,7 +9,7 @@ describe('menu de Configurações', () => {
     expect(ids(GRUPOS_CONFIG)).toEqual([
       ['CONTA', ['perfil']],
       ['EMPRESA', ['empresas', 'filiais', 'usuarios', 'perfis', 'departamentos']],
-      ['WHATSAPP E CHATS', ['numeros', 'autorizados', 'fluxo']],
+      ['WHATSAPP E CHATS', ['numeros', 'autorizados', 'fluxo', 'respostas']],
       ['INTEGRAÇÕES', ['erp']],
     ]);
   });

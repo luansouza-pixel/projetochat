@@ -11,6 +11,7 @@ import { ConfigErp } from './ConfigErp';
 import { ConfigFiliais } from './ConfigFiliais';
 import { ConfigFluxo } from './fluxo/ConfigFluxo';
 import { ConfigPerfis } from './ConfigPerfis';
+import { ConfigRespostas } from './ConfigRespostas';
 import { ConfigUsuarios } from './ConfigUsuarios';
 import { MinhaConta } from './MinhaConta';
 
@@ -25,6 +26,7 @@ const TELAS: Record<string, React.ComponentType> = {
   numeros: ConfigCanais,
   autorizados: ConfigAutorizados,
   fluxo: ConfigFluxo,
+  respostas: ConfigRespostas,
   erp: ConfigErp,
 };
 

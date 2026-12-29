@@ -77,6 +77,29 @@ export function formatarHora(data: string | Date) {
   return d.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' });
 }
 
+/** Copia para a área de transferência, também sem HTTPS (rede interna), onde navigator.clipboard não existe */
+export async function copiarTexto(texto: string): Promise<boolean> {
+  try {
+    if (navigator.clipboard && window.isSecureContext) {
+      await navigator.clipboard.writeText(texto);
+      return true;
+    }
+  } catch {
+    // sem permissão: tenta do jeito antigo
+  }
+  const foco = document.activeElement as HTMLElement | null;
+  const campo = document.createElement('textarea');
+  campo.value = texto;
+  campo.style.position = 'fixed';
+  campo.style.opacity = '0';
+  document.body.appendChild(campo);
+  campo.select();
+  const copiou = document.execCommand('copy');
+  campo.remove();
+  foco?.focus();
+  return copiou;
+}
+
 export function formatarTelefone(numero: string) {
   const d = numero.replace(/\D/g, '');
   if (d.length === 13) return `+${d.slice(0, 2)} ${d.slice(2, 4)} ${d.slice(4, 9)}-${d.slice(9)}`;

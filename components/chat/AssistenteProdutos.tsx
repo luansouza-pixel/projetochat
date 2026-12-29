@@ -78,15 +78,16 @@ export function AssistenteProdutos({ aoVoltar }: { aoVoltar: () => void }) {
   return (
     <div style={{ flex: 1, display: 'flex', flexDirection: 'column', backgroundColor: cores.bgScreen, minWidth: 0 }}>
       <div style={{ minHeight: 60, padding: isMobile ? '0 12px' : '0 20px', borderBottom: `1px solid ${cores.border}`, backgroundColor: cores.bgPanel, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexShrink: 0 }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
           {isMobile && (
             <button type="button" aria-label="Voltar" onClick={aoVoltar} style={{ background: 'none', border: 'none', color: cores.accentTexto, cursor: 'pointer', display: 'flex', padding: 4 }}>
               {Icones.voltar}
             </button>
           )}
+          <span style={{ width: 36, height: 36, flexShrink: 0, borderRadius: 9, backgroundColor: cores.accent, color: '#FFF', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>{Icones.cuboIa}</span>
           <div>
             <div style={{ fontWeight: 700, color: cores.textMain, fontSize: 15 }}>Assistente de produtos</div>
-            <div style={{ fontSize: 12, color: cores.textMuted }}>Consulta estoque e preço no ERP · a conversa não é gravada</div>
+            <div style={{ fontSize: 12, color: cores.textMuted }}>{isMobile ? 'A conversa não é gravada' : 'IA que consulta estoque e preço no ERP · a conversa não é gravada'}</div>
           </div>
         </div>
         {baloes.length > 0 && (
@@ -110,7 +111,7 @@ export function AssistenteProdutos({ aoVoltar }: { aoVoltar: () => void }) {
           placeholder="Ex.: tem cabo pp 2x1,5? / preço do 10234"
           onChange={(e) => setTexto(e.target.value)}
           onKeyDown={(e) => e.key === 'Enter' && enviar()}
-          style={{ flex: 1, padding: '10px 14px', borderRadius: 20, border: `1px solid ${cores.border}`, backgroundColor: cores.bgSubtle, color: cores.textMain, fontSize: 14, outline: 'none' }}
+          style={{ flex: 1, padding: '10px 14px', borderRadius: 10, border: `1px solid ${cores.border}`, backgroundColor: cores.bgHover, color: cores.textMain, fontSize: 14 }}
         />
         <Botao onClick={enviar} disabled={aguardando || !texto.trim()} aria-label="Enviar pergunta">
           {Icones.enviar}

@@ -23,6 +23,7 @@ export const GRUPOS_CONFIG: GrupoConfig[] = [
       { id: 'numeros', nome: 'Canais de WhatsApp', permissao: 'config.canais' },
       { id: 'autorizados', nome: 'Números autorizados', permissao: 'acesso.autorizados' },
       { id: 'fluxo', nome: 'Fluxo do bot', permissao: 'config.fluxos' },
+      { id: 'respostas', nome: 'Respostas rápidas', permissao: 'atendimento.transferir' },
     ],
   },
   { label: 'INTEGRAÇÕES', items: [{ id: 'erp', nome: 'Integração ERP', permissao: 'integracoes.gerenciar' }] },
