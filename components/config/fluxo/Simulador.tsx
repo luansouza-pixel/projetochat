@@ -163,7 +163,7 @@ export function Simulador({ fluxoId, definicao, departamentos }: Props) {
                 lineHeight: 1.45,
                 whiteSpace: 'pre-wrap',
                 backgroundColor: corBalao[l.de],
-                color: l.de === 'voce' ? '#FFF' : l.de === 'sistema' ? cores.accent : cores.textMain,
+                color: l.de === 'voce' ? '#FFF' : l.de === 'sistema' ? cores.accentTexto : cores.textMain,
                 fontWeight: l.de === 'sistema' ? 600 : 400,
                 border: l.de === 'bot' ? `1px solid ${cores.border}` : 'none',
               }}

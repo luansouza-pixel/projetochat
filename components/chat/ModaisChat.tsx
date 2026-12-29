@@ -45,7 +45,7 @@ export function ModalHistorico({ contatoId, titulo, aoFechar }: { contatoId: num
       {lista.map((item) => (
         <div key={item.id} style={{ marginBottom: 16, padding: 16, borderRadius: 12, border: `1px solid ${cores.border}`, backgroundColor: cores.bgHover }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 6, fontSize: 12 }}>
-            <strong style={{ color: cores.accent }}>
+            <strong style={{ color: cores.accentTexto }}>
               #{item.protocolo} • {new Date(item.abertaEm).toLocaleDateString('pt-BR')}
             </strong>
             <span style={{ color: cores.success, fontWeight: 600 }}>Finalizado</span>

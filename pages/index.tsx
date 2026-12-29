@@ -45,7 +45,7 @@ function Painel() {
   const conteudoSidebar = (
     <>
       <div style={{ height: 60, padding: sidebarCompacta ? 0 : '0 18px', borderBottom: `1px solid ${cores.border}`, display: 'flex', justifyContent: sidebarCompacta ? 'center' : 'space-between', alignItems: 'center' }}>
-        {!sidebarCompacta && <h2 style={{ fontSize: 20, fontWeight: 900, color: cores.accent, margin: 0, letterSpacing: -0.5 }}>FutureChat</h2>}
+        {!sidebarCompacta && <h2 style={{ fontSize: 20, fontWeight: 900, color: cores.accentTexto, margin: 0, letterSpacing: -0.5 }}>FutureChat</h2>}
         {isMobile ? (
           <button type="button" aria-label="Fechar menu" onClick={() => setMenuMobileAberto(false)} style={{ background: 'none', border: 'none', color: cores.textMuted, cursor: 'pointer', display: 'flex' }}>{Icones.fechar}</button>
         ) : (
@@ -91,7 +91,7 @@ function Painel() {
               title={sidebarCompacta ? item.label : ''}
               onClick={() => selecionarAba(item.id)}
               onKeyDown={(e) => e.key === 'Enter' && selecionarAba(item.id)}
-              style={{ padding: sidebarCompacta ? '12px 0' : '11px 14px', justifyContent: sidebarCompacta ? 'center' : 'flex-start', backgroundColor: ativo ? cores.accent + '14' : 'transparent', color: ativo ? cores.accent : cores.textMain, borderRadius: 10, marginBottom: 4, cursor: 'pointer', fontWeight: ativo ? 600 : 500, display: 'flex', alignItems: 'center', gap: 12, fontSize: 14 }}
+              style={{ padding: sidebarCompacta ? '12px 0' : '11px 14px', justifyContent: sidebarCompacta ? 'center' : 'flex-start', backgroundColor: ativo ? cores.accent + '14' : 'transparent', color: ativo ? cores.accentTexto : cores.textMain, borderRadius: 10, marginBottom: 4, cursor: 'pointer', fontWeight: ativo ? 600 : 500, display: 'flex', alignItems: 'center', gap: 12, fontSize: 14 }}
             >
               {item.icon} {!sidebarCompacta && item.label}
             </li>
@@ -139,7 +139,7 @@ function Painel() {
       {isMobile && (
         <header style={{ height: 56, backgroundColor: cores.bgPanel, borderBottom: `1px solid ${cores.border}`, display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '0 16px', flexShrink: 0, zIndex: 20 }}>
           <button type="button" aria-label="Abrir menu" onClick={() => setMenuMobileAberto(true)} style={{ background: 'none', border: 'none', color: cores.textMain, cursor: 'pointer', display: 'flex' }}>{Icones.menu}</button>
-          <span style={{ fontSize: 18, fontWeight: 800, color: cores.accent }}>FutureChat</span>
+          <span style={{ fontSize: 18, fontWeight: 800, color: cores.accentTexto }}>FutureChat</span>
           <div style={{ width: 32, height: 32, borderRadius: '50%', backgroundColor: cores.accent, color: '#FFF', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 13, fontWeight: 'bold' }}>{inicial}</div>
         </header>
       )}

@@ -67,7 +67,7 @@ export function ListaPassos({ definicao, selecionado, aoSelecionar, aoMudar }: P
               {inicio ? '★' : i + 1}
             </span>
             <div style={{ flex: 1, minWidth: 0 }}>
-              <div style={{ fontSize: 13, fontWeight: 600, color: ativo ? cores.accent : cores.textMain, overflowWrap: 'anywhere' }}>
+              <div style={{ fontSize: 13, fontWeight: 600, color: ativo ? cores.accentTexto : cores.textMain, overflowWrap: 'anywhere' }}>
                 {p.nome || '(sem nome)'}
               </div>
               <div style={{ fontSize: 11, color: cores.textMuted }}>{NOMES_TIPO[p.tipo] ?? p.tipo}</div>

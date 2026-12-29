@@ -1,20 +1,29 @@
+import { Prisma } from '@prisma/client';
 import { motivoSemAcesso } from '../../../../lib/acesso/verificar';
 import { auditar, empresaDa, ErroHttp, exigir, idDaRota, inteiroOpcional, rota, texto } from '../../../../lib/api';
 import {
   camposListaConversa,
   carregarConversa,
+  conversaParaTela,
   exigirDonoOuGestor,
   registrarEventoSistema,
 } from '../../../../lib/conversas';
 import { garantirDaEmpresa } from '../../../../lib/dados';
+import { fluxoDoCanal } from '../../../../lib/fluxo/executar';
 import { prisma } from '../../../../lib/prisma';
+
+/** Canal com fluxo ligado e publicado: dá para devolver a conversa ao bot */
+async function temFluxo(canalId: number | null) {
+  const canal = canalId ? await prisma.canal.findUnique({ where: { id: canalId }, select: { empresaId: true, fluxoId: true } }) : null;
+  return Boolean(canal && (await fluxoDoCanal(canal)));
+}
 
 export default rota({
   GET: {
     permissao: 'atendimento.ver',
     executar: async (req, ctx) => {
       const conversa = await carregarConversa(ctx, idDaRota(req));
-      return prisma.conversa.findUnique({
+      const detalhe = await prisma.conversa.findUniqueOrThrow({
         where: { id: conversa.id },
         select: {
           ...camposListaConversa,
@@ -22,10 +31,11 @@ export default rota({
           contato: { select: { id: true, nome: true, telefone: true, email: true, documento: true, empresaContato: true, notas: true, tags: true } },
         },
       });
+      return { ...conversaParaTela(detalhe), podeRetomarBot: conversa.status === 'ATIVO' && (await temFluxo(conversa.canalId)) };
     },
   },
 
-  // { acao: 'assumir' | 'finalizar' | 'transferir' | 'lida', departamentoId?, operadorId?, resumo? }
+  // { acao: 'assumir' | 'devolver_bot' | 'finalizar' | 'transferir' | 'lida', departamentoId?, operadorId?, resumo? }
   PATCH: {
     permissao: 'atendimento.ver',
     executar: async (req, ctx) => {
@@ -54,6 +64,19 @@ export default rota({
         if (count === 0) throw new ErroHttp(409, 'Esta conversa já foi assumida por outro operador.');
         await registrarEventoSistema(conversa.id, `Atendimento assumido por ${ctx.usuario.nome}`);
         auditar(req, ctx, 'assumir', 'conversa', conversa.id);
+        return { ok: true };
+      }
+
+      // Retomar bot: o fluxo recomeça do início na próxima mensagem do cliente
+      if (acao === 'devolver_bot') {
+        exigir(ctx, 'atendimento.responder');
+        exigirDonoOuGestor(ctx, conversa);
+        if (!(await temFluxo(conversa.canalId))) throw new ErroHttp(400, 'O canal desta conversa não tem um fluxo do bot ligado e publicado.');
+        // O atendente continua ligado à conversa, para seguir vendo o que o bot faz
+        const { count } = await prisma.conversa.updateMany({ where: { id: conversa.id, status: 'ATIVO' }, data: { status: 'BOT', fluxoEstado: Prisma.DbNull } });
+        if (count === 0) throw new ErroHttp(409, 'Esta conversa não está mais em atendimento.');
+        await registrarEventoSistema(conversa.id, `Bot retomado por ${ctx.usuario.nome}`);
+        auditar(req, ctx, 'devolver_bot', 'conversa', conversa.id);
         return { ok: true };
       }
 

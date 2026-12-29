@@ -3,6 +3,7 @@ import { Prisma, StatusConversa } from '@prisma/client';
 import type { Contexto } from './auth';
 import { empresaDa, ErroHttp, filtroFiliais, pode } from './api';
 import { prisma } from './prisma';
+import { chaveTelefone } from './telefone';
 
 /**
  * Regras de visibilidade das conversas:
@@ -29,6 +30,16 @@ export async function carregarConversa(ctx: Contexto, id: number) {
   const conversa = await prisma.conversa.findFirst({ where: { AND: [{ id }, await whereVisivel(ctx)] } });
   if (!conversa) throw new ErroHttp(404, 'Conversa não encontrada.');
   return conversa;
+}
+
+/** Contato da conversa e o cadastro dele em Números autorizados (null = sem cadastro) */
+export async function numeroDaConversa(conversa: { empresaId: number; contatoId: number }) {
+  const contato = await prisma.contato.findUniqueOrThrow({ where: { id: conversa.contatoId }, select: { telefone: true } });
+  const numero = await prisma.numeroAutorizado.findUnique({
+    where: { empresaId_telefoneChave: { empresaId: conversa.empresaId, telefoneChave: chaveTelefone(contato.telefone) } },
+    select: { id: true, codParc: true, filial: { select: { uf: true } } },
+  });
+  return { contato, numero };
 }
 
 /** Quem pode mexer na conversa: o operador dono ou quem tem atendimento.transferir */
@@ -69,4 +80,11 @@ export const camposListaConversa = {
   departamento: { select: { id: true, nome: true } },
   filial: { select: { id: true, nome: true } },
   canal: { select: { id: true, nome: true, numero: true } },
+  // Orçamento em montagem, gravando ou com erro
+  _count: { select: { orcamentos: { where: { status: { in: ['RASCUNHO', 'ENVIANDO', 'ERRO'] } } } } },
 } satisfies Prisma.ConversaSelect;
+
+/** Formato da tela: a contagem vira só a marca "Aguardando orçamento" */
+export function conversaParaTela<T extends { _count: { orcamentos: number } }>({ _count, ...c }: T) {
+  return { ...c, aguardandoOrcamento: _count.orcamentos > 0 };
+}

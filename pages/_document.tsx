@@ -8,7 +8,7 @@ export default function Documento() {
         <link rel="icon" href="/favicon.ico" sizes="any" />
         <link rel="icon" href="/icons/icone.svg" type="image/svg+xml" />
         <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
-        <meta name="theme-color" content="#007AFF" />
+        <meta name="theme-color" content="#1D4ED8" />
         <meta name="application-name" content="FutureChat" />
         <meta name="apple-mobile-web-app-capable" content="yes" />
         <meta name="apple-mobile-web-app-title" content="FutureChat" />

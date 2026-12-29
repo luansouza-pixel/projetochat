@@ -1,0 +1,107 @@
+/* Base visual do FutureChat. As cores (--accent, --bg-panel…) vêm de lib/tema.ts, publicadas pelo UiProvider. */
+
+:root {
+  --fonte: 'Inter Variable', Inter, system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --raio: 8px;
+  --raio-cartao: 12px;
+  --sombra-cartao: 0 1px 2px rgba(15, 23, 42, 0.05), 0 1px 3px rgba(15, 23, 42, 0.04);
+  --sombra-flutuante: 0 12px 32px rgba(15, 23, 42, 0.18), 0 2px 6px rgba(15, 23, 42, 0.08);
+}
+
+html,
+body {
+  margin: 0;
+}
+
+body {
+  font-family: var(--fonte);
+  font-size: 14px;
+  line-height: 1.45;
+  -webkit-font-smoothing: antialiased;
+}
+
+button,
+input,
+select,
+textarea {
+  font-family: inherit;
+}
+
+h1,
+h2,
+h3 {
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+
+/* Valores do ERP, contadores, protocolos e horários: algarismos de mesma largura */
+table,
+.fc-num {
+  font-variant-numeric: tabular-nums;
+}
+
+:where(button, a, input, select, textarea, [role='button'], [tabindex]):focus-visible {
+  outline: 2px solid var(--accent-texto);
+  outline-offset: 1px;
+}
+
+.fc-cartao {
+  background-color: var(--bg-panel);
+  border: 1px solid var(--border);
+  border-radius: var(--raio-cartao);
+  box-shadow: var(--sombra-cartao);
+}
+
+/* Linha clicável (menus, conversas, resultados) */
+.fc-linha {
+  background-color: transparent;
+  transition: background-color 0.12s;
+}
+.fc-linha:hover {
+  background-color: var(--bg-hover);
+}
+.fc-linha[aria-current='true'],
+.fc-linha[aria-selected='true'] {
+  background-color: var(--bg-selecionado);
+}
+
+.fc-botao {
+  transition: filter 0.12s;
+}
+.fc-botao:hover:not(:disabled) {
+  filter: brightness(0.96);
+}
+
+.fc-assistente {
+  background: linear-gradient(120deg, var(--assistente-de), var(--assistente-ate));
+  border: 1px solid var(--borda-chat-bot);
+  border-radius: 10px;
+}
+.fc-assistente:hover,
+.fc-assistente[aria-current='true'] {
+  border-color: var(--bot);
+}
+
+.fc-tecla {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 5px;
+  border: 1px solid var(--borda-chat-bot);
+  background-color: var(--bg-panel);
+  color: var(--bot);
+  white-space: nowrap;
+}
+
+.fc-elipse {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    transition: none !important;
+    scroll-behavior: auto !important;
+  }
+}

@@ -439,7 +439,7 @@ function Formulario({ inicial, aoSalvar }: { inicial: Integracao; aoSalvar: () =
               {teste.produtos.length > 0 && <TabelaProdutos produtos={teste.produtos} tabelas={teste.tabelas} />}
               {teste.amostra !== undefined && (
                 <details style={{ marginTop: 10 }}>
-                  <summary style={{ fontSize: 12, color: cores.accent, cursor: 'pointer' }}>Ver a resposta crua do ERP (para conferir o mapeamento)</summary>
+                  <summary style={{ fontSize: 12, color: cores.accentTexto, cursor: 'pointer' }}>Ver a resposta crua do ERP (para conferir o mapeamento)</summary>
                   <pre style={{ ...mono, whiteSpace: 'pre-wrap', wordBreak: 'break-all', backgroundColor: cores.bgHover, padding: 10, borderRadius: 8, maxHeight: 260, overflow: 'auto', color: cores.textMain }}>
                     {JSON.stringify(teste.amostra, null, 2)}
                   </pre>

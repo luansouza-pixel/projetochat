@@ -66,7 +66,7 @@ export function TelaConfiguracoes() {
                     tabIndex={0}
                     onClick={() => setAbaId(item.id)}
                     onKeyDown={(e) => e.key === 'Enter' && setAbaId(item.id)}
-                    style={{ padding: '9px 10px', borderRadius: 8, color: abaId === item.id ? cores.accent : cores.textMain, backgroundColor: abaId === item.id ? cores.accent + '14' : 'transparent', fontWeight: abaId === item.id ? 600 : 500, cursor: 'pointer', fontSize: 14, marginBottom: 2 }}
+                    style={{ padding: '9px 10px', borderRadius: 8, color: abaId === item.id ? cores.accentTexto : cores.textMain, backgroundColor: abaId === item.id ? cores.accent + '14' : 'transparent', fontWeight: abaId === item.id ? 600 : 500, cursor: 'pointer', fontSize: 14, marginBottom: 2 }}
                   >
                     {item.nome}
                   </div>

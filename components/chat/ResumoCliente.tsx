@@ -54,7 +54,7 @@ export function ResumoCliente({ conversa, aoFechar, aoAbrirHistorico, aoSalvar }
       </div>
 
       <div style={{ textAlign: 'center', paddingBottom: 20, borderBottom: `1px solid ${cores.border}`, marginBottom: 20 }}>
-        <div style={{ width: 64, height: 64, borderRadius: '50%', backgroundColor: cores.accent + '18', color: cores.accent, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 24, fontWeight: 700, margin: '0 auto 12px' }}>
+        <div style={{ width: 64, height: 64, borderRadius: '50%', backgroundColor: cores.accent + '18', color: cores.accentTexto, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 24, fontWeight: 700, margin: '0 auto 12px' }}>
           {contato.nome.charAt(0)}
         </div>
         <h3 style={{ margin: '0 0 4px 0', fontSize: 16, color: cores.textMain }}>{contato.nome}</h3>
@@ -62,7 +62,7 @@ export function ResumoCliente({ conversa, aoFechar, aoAbrirHistorico, aoSalvar }
         {contato.tags.length > 0 && (
           <div style={{ marginTop: 10, display: 'flex', gap: 6, justifyContent: 'center', flexWrap: 'wrap' }}>
             {contato.tags.map((t) => (
-              <span key={t} style={{ padding: '4px 10px', borderRadius: 99, backgroundColor: cores.accent + '15', color: cores.accent, fontSize: 11, fontWeight: 700 }}>{t}</span>
+              <span key={t} style={{ padding: '4px 10px', borderRadius: 99, backgroundColor: cores.accent + '15', color: cores.accentTexto, fontSize: 11, fontWeight: 700 }}>{t}</span>
             ))}
           </div>
         )}
@@ -101,7 +101,7 @@ export function ResumoCliente({ conversa, aoFechar, aoAbrirHistorico, aoSalvar }
       <button
         type="button"
         onClick={aoAbrirHistorico}
-        style={{ width: '100%', padding: 10, borderRadius: 8, border: `1px solid ${cores.border}`, backgroundColor: cores.bgHover, color: cores.accent, fontWeight: 600, fontSize: 13, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}
+        style={{ width: '100%', padding: 10, borderRadius: 8, border: `1px solid ${cores.border}`, backgroundColor: cores.bgHover, color: cores.accentTexto, fontWeight: 600, fontSize: 13, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}
       >
         {Icones.historico} Ver histórico completo
       </button>

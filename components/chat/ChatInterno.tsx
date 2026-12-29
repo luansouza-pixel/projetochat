@@ -45,7 +45,7 @@ export function ChatInterno({ colega, aoVoltar, aoLer }: { colega: UsuarioResumo
     <div style={{ flex: 1, display: 'flex', flexDirection: 'column', backgroundColor: cores.bgScreen, minWidth: 0 }}>
       <div style={{ height: 60, padding: isMobile ? '0 12px' : '0 20px', borderBottom: `1px solid ${cores.border}`, backgroundColor: cores.bgPanel, display: 'flex', alignItems: 'center', gap: 10, flexShrink: 0 }}>
         {isMobile && (
-          <button type="button" aria-label="Voltar" onClick={aoVoltar} style={{ background: 'none', border: 'none', color: cores.accent, cursor: 'pointer', display: 'flex', padding: 4 }}>
+          <button type="button" aria-label="Voltar" onClick={aoVoltar} style={{ background: 'none', border: 'none', color: cores.accentTexto, cursor: 'pointer', display: 'flex', padding: 4 }}>
             {Icones.voltar}
           </button>
         )}

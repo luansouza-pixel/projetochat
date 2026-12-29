@@ -116,7 +116,7 @@ export function PainelOrcamento({ pedido, aoFechar }: { pedido: PedidoItem | nul
         <div style={{ padding: 10, borderRadius: 8, backgroundColor: cores.success + '14', color: cores.textMain, fontSize: 13 }}>
           Orçamento nº {gravado.nunota} gravado.{' '}
           {gravado.arquivoId ? (
-            <a href={`/api/arquivos/${gravado.arquivoId}`} target="_blank" rel="noreferrer" style={{ color: cores.accent }}>Abrir PDF</a>
+            <a href={`/api/arquivos/${gravado.arquivoId}`} target="_blank" rel="noreferrer" style={{ color: cores.accentTexto }}>Abrir PDF</a>
           ) : (
             'O PDF não foi gerado; veja em Orçamentos.'
           )}

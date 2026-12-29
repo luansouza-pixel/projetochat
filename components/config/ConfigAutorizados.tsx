@@ -237,7 +237,7 @@ export function ConfigAutorizados() {
               <strong>{a.nome}</strong>
               {a.codParc ? <div style={{ fontSize: 12, color: cores.textMuted }}>Parceiro {a.codParc}</div> : null}
               {a.testador ? <div style={{ fontSize: 12, color: cores.warning }}>Testador de orçamento</div> : null}
-              {a.assistente ? <div style={{ fontSize: 12, color: cores.accent }}>Assistente de IA</div> : null}
+              {a.assistente ? <div style={{ fontSize: 12, color: cores.accentTexto }}>Assistente de IA</div> : null}
             </Celula>
             <Celula>{formatarTelefone(a.telefone)}</Celula>
             <Celula>{a.tipo === 'INSTALADOR' ? 'Instalador' : 'Cliente'}</Celula>
@@ -296,7 +296,7 @@ export function ConfigAutorizados() {
       {codigo && (
         <Modal titulo="Código de ativação" aoFechar={() => setCodigo(null)} rodape={<Botao onClick={() => setCodigo(null)}>Entendi</Botao>}>
           <p style={{ color: cores.textMain, marginTop: 0 }}>Passe este código a <strong>{codigo.nome}</strong>:</p>
-          <div style={{ fontSize: 36, fontWeight: 800, letterSpacing: 8, textAlign: 'center', color: cores.accent, padding: '12px 0' }}>{codigo.codigo}</div>
+          <div style={{ fontSize: 36, fontWeight: 800, letterSpacing: 8, textAlign: 'center', color: cores.accentTexto, padding: '12px 0' }}>{codigo.codigo}</div>
           <p style={{ color: cores.textMain }}>Ele deve enviá-lo no WhatsApp ao iniciar a conversa. Válido até {codigo.validade}.</p>
           <p style={{ color: cores.danger, fontSize: 13, marginBottom: 0 }}>O código não será mostrado novamente.</p>
         </Modal>

@@ -132,7 +132,7 @@ export function AreaConversa({ conversaId, aoVoltar, aoMudar }: {
         <div style={{ minHeight: 60, padding: isMobile ? '0 12px' : '0 20px', borderBottom: `1px solid ${cores.border}`, backgroundColor: cores.bgPanel, display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexShrink: 0, gap: 8 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
             {isMobile && (
-              <button type="button" aria-label="Voltar" onClick={aoVoltar} style={{ background: 'none', border: 'none', color: cores.accent, cursor: 'pointer', display: 'flex', padding: 4 }}>
+              <button type="button" aria-label="Voltar" onClick={aoVoltar} style={{ background: 'none', border: 'none', color: cores.accentTexto, cursor: 'pointer', display: 'flex', padding: 4 }}>
                 {Icones.voltar}
               </button>
             )}
@@ -161,7 +161,7 @@ export function AreaConversa({ conversaId, aoVoltar, aoMudar }: {
               onClick={() => setMostrarResumo(!mostrarResumo)}
               title="Resumo do cliente"
               aria-label="Resumo do cliente"
-              style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', width: 34, height: 34, borderRadius: 8, border: `1px solid ${mostrarResumo ? cores.accent : cores.border}`, backgroundColor: mostrarResumo ? cores.accent + '15' : cores.bgHover, color: mostrarResumo ? cores.accent : cores.textMuted, cursor: 'pointer' }}
+              style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', width: 34, height: 34, borderRadius: 8, border: `1px solid ${mostrarResumo ? cores.accent : cores.border}`, backgroundColor: mostrarResumo ? cores.accent + '15' : cores.bgHover, color: mostrarResumo ? cores.accentTexto : cores.textMuted, cursor: 'pointer' }}
             >
               {Icones.info}
             </button>

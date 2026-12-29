@@ -22,7 +22,7 @@ export function BotaoInstalarApp({ compacto }: { compacto: boolean }) {
         onClick={() => setAberto(true)}
         onKeyDown={(e) => e.key === 'Enter' && setAberto(true)}
         title="Instalar aplicativo"
-        style={{ display: 'flex', alignItems: 'center', justifyContent: compacto ? 'center' : 'flex-start', gap: 10, cursor: 'pointer', marginBottom: 8, padding: 8, borderRadius: 8, backgroundColor: cores.accent + '14', color: cores.accent }}
+        style={{ display: 'flex', alignItems: 'center', justifyContent: compacto ? 'center' : 'flex-start', gap: 10, cursor: 'pointer', marginBottom: 8, padding: 8, borderRadius: 8, backgroundColor: cores.accent + '14', color: cores.accentTexto }}
       >
         <span style={{ display: 'flex' }}>{Icones.baixar}</span>
         {!compacto && <span style={{ fontSize: 13, fontWeight: 600 }}>Instalar aplicativo</span>}
