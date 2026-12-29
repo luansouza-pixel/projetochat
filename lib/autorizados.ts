@@ -48,6 +48,8 @@ export const camposAutorizado = {
   ativo: true,
   ativadoEm: true,
   observacao: true,
+  endereco: true,
+  logoArquivoId: true,
   codigoHash: true,
   codigoExpiraEm: true,
   tentativasCodigo: true,

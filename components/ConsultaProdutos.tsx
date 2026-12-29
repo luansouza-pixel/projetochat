@@ -2,12 +2,13 @@ import React, { useEffect, useState } from 'react';
 import { copiarTexto, useDados } from '../lib/cliente';
 import { formatarMoeda, formatarQuantidade } from '../lib/erp/mapear';
 import type { ProdutoErp, TabelaPreco } from '../lib/erp/tipos';
+import { baixarFotoProduto, FotoProduto } from './FotoProduto';
 import { Icones } from './Icones';
 import { useUi } from './ui';
 
 // Consulta rápida ao ERP por cima da tela.
 // - Ctrl + K (qualquer tela): todas as tabelas de preço, uso interno; Enter copia o código.
-// - Botão Produto do chat (conversaId): preço da tabela do cliente; Enter leva o texto para o campo de mensagem.
+// - Botão Produto do chat (conversaId): preço da tabela do cliente; Enter leva o texto e a foto para o campo de mensagem.
 
 type Linha = { codigo: string; nome: string; unidade: string | null; estoque: number | null; precos: { nome: string; valor: number | null }[]; texto: string };
 type RespostaErp = { produtos: ProdutoErp[]; tabelas: TabelaPreco[]; total: number };
@@ -16,11 +17,12 @@ type RespostaConversa = { produtos: (Omit<Linha, 'precos'> & { preco: number | n
 /** Curto demais traria o catálogo inteiro do ERP */
 const buscavel = (t: string) => t.length >= 3 || /^\d{2,}$/.test(t);
 
-export function ConsultaProdutos({ conversaId, aoInserir, aoFechar }: { conversaId?: number; aoInserir?: (texto: string) => void; aoFechar: () => void }) {
+export function ConsultaProdutos({ conversaId, aoInserir, aoFechar }: { conversaId?: number; aoInserir?: (texto: string, foto: File | null) => void; aoFechar: () => void }) {
   const { cores, isMobile, avisar } = useUi();
   const [busca, setBusca] = useState('');
   const [termo, setTermo] = useState('');
   const [marcado, setMarcado] = useState(0);
+  const [inserindo, setInserindo] = useState(false);
 
   // Ao fechar, o foco volta para onde o atendente estava
   const [focoAnterior] = useState(() => document.activeElement as HTMLElement | null);
@@ -59,9 +61,11 @@ export function ConsultaProdutos({ conversaId, aoInserir, aoFechar }: { conversa
   }
 
   const escolher = async (linha: Linha | undefined) => {
-    if (!linha) return;
+    if (!linha || inserindo) return;
     if (aoInserir) {
-      aoInserir(linha.texto);
+      // A foto vem junto com o texto: chegando depois, poderia sair sozinha numa mensagem já enviada
+      setInserindo(true);
+      aoInserir(linha.texto, await baixarFotoProduto(linha.codigo));
       aoFechar();
     } else if (await copiarTexto(linha.codigo)) avisar(`Código ${linha.codigo} copiado.`, 'ok');
     else avisar('Não foi possível copiar.');
@@ -112,7 +116,8 @@ export function ConsultaProdutos({ conversaId, aoInserir, aoFechar }: { conversa
               className="fc-linha"
               style={{ padding: '10px 16px', borderBottom: `1px solid ${cores.border}`, cursor: 'pointer', display: 'flex', gap: 12, justifyContent: 'space-between', alignItems: 'flex-start' }}
             >
-              <div style={{ minWidth: 0 }}>
+              <FotoProduto codigo={l.codigo} nome={l.nome} />
+              <div style={{ minWidth: 0, flex: 1 }}>
                 <div style={{ fontWeight: 600, fontSize: 13, color: cores.textMain }}>{l.nome}</div>
                 <div className="fc-num" style={{ display: 'flex', flexWrap: 'wrap', gap: '2px 12px', fontSize: 12, color: cores.textMuted, marginTop: 2 }}>
                   <span>Cód. {l.codigo}</span>
@@ -128,7 +133,7 @@ export function ConsultaProdutos({ conversaId, aoInserir, aoFechar }: { conversa
           ))}
         </div>
         <div style={{ padding: '8px 16px', borderTop: `1px solid ${cores.border}`, backgroundColor: cores.bgScreen, fontSize: 11, color: cores.textMuted, display: 'flex', justifyContent: 'space-between', gap: 8 }}>
-          <span>{naConversa ? '↑ ↓ para escolher, Enter põe no campo de mensagem' : '↑ ↓ para escolher, Enter copia o código'}</span>
+          <span>{naConversa ? inserindo ? 'Pegando a foto…' : '↑ ↓ para escolher, Enter põe texto e foto no campo de mensagem' : '↑ ↓ para escolher, Enter copia o código'}</span>
           {dados && dados.total > linhas.length && <span>Mostrando {linhas.length} de {dados.total}</span>}
           {naConversa && dados && 'tabela' in dados && !dados.tabela && <span>Sem preço: cliente sem filial com estado no cadastro</span>}
         </div>

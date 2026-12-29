@@ -19,3 +19,11 @@ export function chaveTelefone(telefone: string): string {
   }
   return telefone;
 }
+
+/** Para mostrar: +55 66 99999-0000 */
+export function formatarTelefone(numero: string) {
+  const d = numero.replace(/\D/g, '');
+  if (d.length === 13) return `+${d.slice(0, 2)} ${d.slice(2, 4)} ${d.slice(4, 9)}-${d.slice(9)}`;
+  if (d.length === 12) return `+${d.slice(0, 2)} ${d.slice(2, 4)} ${d.slice(4, 8)}-${d.slice(8)}`;
+  return numero;
+}

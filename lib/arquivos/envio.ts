@@ -17,7 +17,7 @@ export async function arquivoParaEnviar(ctx: Contexto, valor: unknown): Promise<
   }
   if (!id) throw invalido;
   const arquivo = await prisma.arquivo.findFirst({
-    where: { id, empresaId: empresaDa(ctx), enviadoPorId: ctx.usuario.id, mensagens: { none: {} }, mensagensInternas: { none: {} } },
+    where: { id, empresaId: empresaDa(ctx), enviadoPorId: ctx.usuario.id, mensagens: { none: {} }, mensagensInternas: { none: {} }, logosDe: { none: {} } },
   });
   if (!arquivo) throw invalido;
   return arquivo;

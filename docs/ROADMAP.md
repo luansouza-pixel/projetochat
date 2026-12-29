@@ -101,6 +101,12 @@ O banco precisa estar em **UTF8** (mensagens trazem emojis). O Postgres local cr
   - **Ctrl + K** em qualquer tela: consulta código, nome, preço e saldo no ERP.
   - **Conversa:** copiar protocolo, Pausar/Retomar bot, transferir também do bot e da fila; botões Produto (texto com o preço da tabela do cliente, para revisar), Orçamento PDF (só os já gravados) e Respostas.
   - **Respostas rápidas:** `/` no campo de mensagem; cadastro em Configurações → WhatsApp e chats.
+- **Entregue (orçamentos no painel, dez/2026 — `docs/superpowers/specs/2026-12-29-orcamentos-no-painel-design.md`):** substitui a tela Estoque e o "+ Orçamento" do Plano 6.
+  - **Novo orçamento** (em Orçamentos ou pelo botão "Criar orçamento" da conversa): busca com foto, saldo por filial e preço; escolhe instalador e tabela (a UF da filial define MT ou PA). O preço é conferido no ERP ao salvar e fica congelado. Fica só no painel (status `SALVO`): nada é gravado no Sankhya.
+  - **Situação** (`Orcamento.situacao`): Pendente, Atendido e Cancelado, marcada à mão por enquanto; a integração com o ERP vem depois. **Enviar por mensagem** vai a um contato cadastrado que já tenha conversa.
+  - **PDF** com logo, endereço e telefone do instalador (cadastro em Números autorizados), fotos dos itens, preço unitário e total.
+  - **Fotos dos produtos** vêm do Sankhya por `GET /api/erp/imagem` (guardadas em memória por 6 h) e entram com o texto no campo de mensagem.
+  - `orcamentos.ver` agora também cria e envia; Administrador, Supervisor e Operador padrão ganharam a permissão.
 - **Canal QR Code (testes):** quem escreve sem cadastro aparece em Mensagens só com nome e telefone (memória do painel, 24 h, sem resposta e sem gravar), com **Cadastrar e atender** ou **Ignorar** (permissão `acesso.autorizados`). A lista de canais mostra a conexão real.
 - **Menu de Configurações reorganizado (dez/2026):** grupos **Conta**, **Empresa** (empresas, filiais, usuários, perfis, departamentos), **WhatsApp e chats** (canais, números autorizados, fluxo do bot) e **Integrações** (ERP) — `lib/menuConfiguracoes.ts`.
 - API para a aplicação secundária (`/api/integracao/produtos`, `/api/integracao/estoque`): carga em lote com upsert por SKU e código de filial, validação linha a linha, registro em `Sincronizacao` (aceitos/rejeitados/erros) e tela de conferência.

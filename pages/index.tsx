@@ -6,19 +6,17 @@ import { ConsultaProdutos } from '../components/ConsultaProdutos';
 import { Icones } from '../components/Icones';
 import { BotaoInstalarApp } from '../components/InstalarApp';
 import { SessaoProvider, useSessao } from '../components/Sessao';
-import { TelaEstoque } from '../components/TelaEstoque';
 import { TelaOrcamentos } from '../components/TelaOrcamentos';
 import { TelaSupervisao } from '../components/TelaSupervisao';
 import { UiProvider, useUi } from '../components/ui';
 import type { Permissao } from '../lib/permissoes';
 import { podeSair } from '../lib/saida';
 
-type Aba = 'supervisao' | 'mensagens' | 'estoque' | 'orcamentos' | 'relatorios' | 'configuracoes';
+type Aba = 'supervisao' | 'mensagens' | 'orcamentos' | 'relatorios' | 'configuracoes';
 
 const MENU: { id: Aba; icon: React.ReactNode; label: string; permissao?: Permissao }[] = [
   { id: 'supervisao', icon: Icones.supervisao, label: 'Supervisão', permissao: 'supervisao.ver' },
   { id: 'mensagens', icon: Icones.mensagens, label: 'Mensagens', permissao: 'atendimento.ver' },
-  { id: 'estoque', icon: Icones.estoque, label: 'Estoque', permissao: 'produtos.ver' },
   { id: 'orcamentos', icon: Icones.orcamentos, label: 'Orçamentos', permissao: 'orcamentos.ver' },
   { id: 'relatorios', icon: Icones.relatorios, label: 'Relatórios', permissao: 'relatorios.ver' },
   { id: 'configuracoes', icon: Icones.config, label: 'Configurações' },
@@ -173,12 +171,11 @@ function Painel() {
         {conteudoSidebar}
       </nav>
 
-      <main style={{ flex: 1, padding: semPadding ? 0 : 24, overflow: 'hidden', display: 'flex', flexDirection: 'column', minHeight: 0 }}>
-        <div style={{ flex: 1, minHeight: 0 }}>
+      <main style={{ flex: 1, padding: semPadding ? 0 : isMobile ? 12 : 24, overflow: 'hidden', display: 'flex', flexDirection: 'column', minHeight: 0 }}>
+        <div style={{ flex: 1, minHeight: 0, overflowY: semPadding ? undefined : 'auto' }}>
           {abaAtiva === 'mensagens' && <TelaMensagens aoConsultar={() => setConsultaAberta(true)} />}
           {abaAtiva === 'configuracoes' && <TelaConfiguracoes />}
           {abaAtiva === 'supervisao' && <TelaSupervisao />}
-          {abaAtiva === 'estoque' && <TelaEstoque />}
           {abaAtiva === 'orcamentos' && <TelaOrcamentos />}
           {abaAtiva === 'relatorios' && <div style={{ color: cores.textMuted }}>Relatórios e BI chegam na fase 4 (veja docs/ROADMAP.md).</div>}
         </div>

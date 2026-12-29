@@ -3,6 +3,7 @@ import { api, copiarTexto, formatarHora, formatarTelefone, useDados } from '../.
 import type { RespostaRapida } from '../../lib/respostasRapidas';
 import { ConsultaProdutos } from '../ConsultaProdutos';
 import { Icones } from '../Icones';
+import { NovoOrcamento } from '../orcamento/NovoOrcamento';
 import { useSessao } from '../Sessao';
 import { Botao, useUi } from '../ui';
 import { Compositor, type ControleCompositor } from './Compositor';
@@ -110,7 +111,7 @@ export function AreaConversa({ conversaId, aoVoltar, aoMudar }: {
   const { mensagens, mesclar } = useMensagens(conversaId);
   const [modoNota, setModoNota] = useState(false);
   const [mostrarResumo, setMostrarResumo] = useState(() => !isMobile && window.innerWidth >= 1600);
-  const [modal, setModal] = useState<'historico' | 'transferir' | 'finalizar' | 'produto' | 'orcamento' | null>(null);
+  const [modal, setModal] = useState<'historico' | 'transferir' | 'finalizar' | 'produto' | 'orcamento' | 'novo-orcamento' | null>(null);
   const [ocupado, setOcupado] = useState(false);
   const respostas = useDados<RespostaRapida[]>(pode('atendimento.responder') ? '/api/respostas-rapidas' : null);
   const controle = useRef<ControleCompositor>(null);
@@ -189,8 +190,8 @@ export function AreaConversa({ conversaId, aoVoltar, aoMudar }: {
       <div style={{ flex: 1, display: 'flex', flexDirection: 'column', backgroundColor: cores.bgScreen, minWidth: 0 }}>
         {/* CABEÇALHO */}
         <div style={{ padding: isMobile ? '10px 12px' : '12px 20px', borderBottom: `1px solid ${cores.border}`, backgroundColor: cores.bgPanel, boxShadow: 'var(--sombra-cartao)', flexShrink: 0, display: 'flex', flexDirection: 'column', gap: 10, zIndex: 1 }}>
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 12, minWidth: 0 }}>
+          <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 12, minWidth: 0, flex: '1 1 230px' }}>
               {isMobile && (
                 <button type="button" aria-label="Voltar" onClick={aoVoltar} style={{ background: 'none', border: 'none', color: cores.accentTexto, cursor: 'pointer', display: 'flex', padding: 4 }}>
                   {Icones.voltar}
@@ -316,7 +317,8 @@ export function AreaConversa({ conversaId, aoVoltar, aoMudar }: {
                 podeResponder && !modoNota ? (
                   <>
                     {pode('produtos.ver') && <button type="button" className="fc-botao" onClick={() => setModal('produto')} style={botaoRapido}>{Icones.cubo} Produto</button>}
-                    {pode('orcamentos.ver') && <button type="button" className="fc-botao" onClick={() => setModal('orcamento')} style={botaoRapido}>{Icones.documentoPequeno} Orçamento PDF</button>}
+                    {pode('orcamentos.ver') && <button type="button" className="fc-botao" onClick={() => setModal('novo-orcamento')} style={botaoRapido}>{Icones.documentoPequeno} Criar orçamento</button>}
+                    {pode('orcamentos.ver') && <button type="button" className="fc-botao" onClick={() => setModal('orcamento')} style={botaoRapido}>{Icones.documentoPequeno} Orçamentos</button>}
                     <button type="button" className="fc-botao" onMouseDown={(e) => e.preventDefault()} onClick={() => controle.current?.abrirRespostas()} style={botaoRapido}>{Icones.raio} Respostas <span style={{ color: cores.textMuted }}>/</span></button>
                   </>
                 ) : undefined
@@ -358,8 +360,13 @@ export function AreaConversa({ conversaId, aoVoltar, aoMudar }: {
         />
       )}
 
-      {modal === 'produto' && <ConsultaProdutos conversaId={conversaId} aoInserir={(texto) => controle.current?.inserir(texto)} aoFechar={fecharModal} />}
-      {modal === 'orcamento' && <ModalOrcamentosCliente conversaId={conversaId} aoFechar={fecharModal} aoEnviar={() => aoMudar('atualizou')} />}
+      {modal === 'produto' && <ConsultaProdutos conversaId={conversaId} aoInserir={(texto, foto) => controle.current?.inserir(texto, foto)} aoFechar={fecharModal} />}
+      {modal === 'orcamento' && <ModalOrcamentosCliente conversaId={conversaId} aoFechar={fecharModal} aoCriar={() => setModal('novo-orcamento')} aoEnviar={() => aoMudar('atualizou')} />}
+      {modal === 'novo-orcamento' && (
+        <div role="dialog" aria-modal="true" aria-label="Novo orçamento" style={{ position: 'fixed', inset: 0, zIndex: 900, backgroundColor: cores.bgScreen, padding: isMobile ? 10 : 20, boxSizing: 'border-box' }}>
+          <NovoOrcamento conversaId={conversaId} aoFechar={fecharModal} aoEnviar={() => aoMudar('atualizou')} />
+        </div>
+      )}
       {modal === 'historico' && <ModalHistorico contatoId={c.contato.id} titulo={`${c.contato.nome} • ${c.contato.telefone}`} aoFechar={() => setModal(null)} />}
       {modal === 'transferir' && (
         <ModalTransferir aoFechar={() => setModal(null)} aoConfirmar={(destino) => acao({ acao: 'transferir', ...destino }, 'saiu', 'Conversa transferida.')} />

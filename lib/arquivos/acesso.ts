@@ -51,11 +51,15 @@ export async function arquivoVisivel(ctx: Contexto, id: number): Promise<Arquivo
       mensagens: { select: { conversaId: true }, take: 1 },
       mensagensInternas: { select: { remetenteId: true, destinatarioId: true }, take: 1 },
       orcamentos: { select: { id: true }, take: 1 },
+      logosDe: { select: { id: true }, take: 1 },
     },
   });
   if (!arquivo) throw naoEncontrado;
-  const { mensagens, mensagensInternas, orcamentos, ...dados } = arquivo;
+  const { mensagens, mensagensInternas, orcamentos, logosDe, ...dados } = arquivo;
   const eu = ctx.usuario.id;
+
+  // Logo de instalador: quem cuida do cadastro ou faz orçamento
+  if (logosDe.length && (pode(ctx, 'acesso.autorizados') || pode(ctx, 'orcamentos.ver'))) return dados;
 
   // PDF de orçamento: quem vê aquele orçamento (empresa e filiais do usuário) abre; quem vê a conversa onde ele foi enviado também, abaixo
   if (orcamentos.length && pode(ctx, 'orcamentos.ver')) {

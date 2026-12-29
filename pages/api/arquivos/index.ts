@@ -48,7 +48,7 @@ function nomeDoArquivo(req: NextApiRequest): string {
 
 export default rota({
   POST: {
-    permissao: ['atendimento.responder', 'interno.usar'],
+    permissao: ['atendimento.responder', 'interno.usar', 'acesso.autorizados'],
     executar: async (req, ctx, res) => {
       const nome = nomeDoArquivo(req);
       const dados = await lerCorpo(req);

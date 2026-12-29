@@ -1,12 +1,31 @@
-import type { Prisma, StatusOrcamento } from '@prisma/client';
+import type { Prisma, SituacaoOrcamento, StatusOrcamento } from '@prisma/client';
 import { empresaDa, ErroHttp } from '../api';
 import type { Contexto } from '../auth';
 import { prisma } from '../prisma';
+import { numeroOrcamento, situacaoDoOrcamento, STATUS_PRONTOS } from './situacao';
 
 // Apoio às rotas /api/orcamentos: o que o usuário enxerga (empresa + filiais do número) e os filtros da tela.
 
 export const POR_PAGINA = 30;
-const STATUS: StatusOrcamento[] = ['RASCUNHO', 'ENVIANDO', 'ENVIADO', 'ERRO', 'CONVERTIDO', 'EXPIRADO', 'CANCELADO'];
+const STATUS: StatusOrcamento[] = ['RASCUNHO', 'ENVIANDO', 'ENVIADO', 'ERRO', 'CONVERTIDO', 'EXPIRADO', 'CANCELADO', 'SALVO'];
+
+/** Instaladores para quem o usuário pode fazer orçamento: ativos e, com filiais restritas, sem filial ou de uma das suas */
+export function whereNumerosVisiveis(ctx: Contexto): Prisma.NumeroAutorizadoWhereInput {
+  const base: Prisma.NumeroAutorizadoWhereInput = { empresaId: empresaDa(ctx), ativo: true };
+  return ctx.filiais === null ? base : { ...base, OR: [{ filialId: null }, { filialId: { in: ctx.filiais } }] };
+}
+
+/** Mesma regra de situacaoDoOrcamento, para o banco */
+const POR_SITUACAO: Record<SituacaoOrcamento, Prisma.OrcamentoWhereInput> = {
+  PENDENTE: { situacao: 'PENDENTE', status: { notIn: ['RASCUNHO', 'CONVERTIDO', 'CANCELADO', 'EXPIRADO'] } },
+  ATENDIDO: { OR: [{ status: 'CONVERTIDO' }, { situacao: 'ATENDIDO', status: { notIn: ['CANCELADO', 'EXPIRADO'] } }] },
+  CANCELADO: { OR: [{ status: { in: ['CANCELADO', 'EXPIRADO'] } }, { situacao: 'CANCELADO', status: { not: 'CONVERTIDO' } }] },
+};
+
+export function lerSituacao(valor: unknown): SituacaoOrcamento {
+  if (typeof valor !== 'string' || !Object.hasOwn(POR_SITUACAO, valor)) throw new ErroHttp(400, 'Situação inválida.');
+  return valor as SituacaoOrcamento;
+}
 
 /** Orçamentos que o usuário pode ver: da empresa e, com filiais restritas, só de números dessas filiais (ou sem filial) */
 export function whereOrcamentosVisiveis(ctx: Contexto): Prisma.OrcamentoWhereInput {
@@ -36,6 +55,8 @@ export function filtrosDaLista(query: Record<string, unknown>): Prisma.Orcamento
     filtros.push({ status: status as StatusOrcamento });
   } else filtros.push({ status: { not: 'RASCUNHO' } });
 
+  if (query.situacao) filtros.push(POR_SITUACAO[lerSituacao(query.situacao)]);
+
   const cliente = typeof query.cliente === 'string' ? query.cliente.trim().slice(0, 80) : '';
   if (cliente) filtros.push({ clienteNome: { contains: cliente, mode: 'insensitive' } });
 
@@ -62,6 +83,9 @@ export function orcamentoResumo(o: Prisma.OrcamentoGetPayload<{ include: { numer
   return {
     id: o.id,
     nunota: o.nunota,
+    numero: numeroOrcamento(o),
+    situacao: situacaoDoOrcamento(o),
+    pronto: STATUS_PRONTOS.includes(o.status),
     status: o.status,
     teste: o.teste,
     instalador: o.numeroAutorizado?.nome ?? null,
@@ -80,15 +104,16 @@ export function inicioDoMes(agora: Date): Date {
   return new Date(Date.UTC(local.getUTCFullYear(), local.getUTCMonth(), 1, 3));
 }
 
-/** Cartões da tela de Orçamentos: o mês corrente, só o que o usuário enxerga */
+/** Cartões da tela de Orçamentos, só o que o usuário enxerga: pendentes de qualquer data, atendidos e total do mês corrente */
 export async function resumoDoMes(ctx: Contexto, agora: Date) {
-  const base: Prisma.OrcamentoWhereInput = { AND: [whereOrcamentosVisiveis(ctx), { criadoEm: { gte: inicioDoMes(agora) } }] };
-  const enviado: Prisma.OrcamentoWhereInput = { AND: [base, { status: { in: ['ENVIADO', 'CONVERTIDO'] } }] };
-  const [enviados, comErro, emMontagem, soma] = await Promise.all([
-    prisma.orcamento.count({ where: enviado }),
-    prisma.orcamento.count({ where: { AND: [base, { status: 'ERRO' }] } }),
-    prisma.orcamento.count({ where: { AND: [base, { status: 'RASCUNHO' }] } }),
-    prisma.orcamento.aggregate({ where: enviado, _sum: { totalNota: true } }),
+  const visiveis = whereOrcamentosVisiveis(ctx);
+  const pendentes: Prisma.OrcamentoWhereInput = { AND: [visiveis, POR_SITUACAO.PENDENTE] };
+  const doMes: Prisma.OrcamentoWhereInput = { AND: [visiveis, { criadoEm: { gte: inicioDoMes(agora) } }, { status: { in: STATUS_PRONTOS } }, { NOT: POR_SITUACAO.CANCELADO }] };
+  const [qtdPendentes, valorPendente, atendidos, mes] = await Promise.all([
+    prisma.orcamento.count({ where: pendentes }),
+    prisma.orcamento.aggregate({ where: pendentes, _sum: { totalNota: true } }),
+    prisma.orcamento.count({ where: { AND: [doMes, POR_SITUACAO.ATENDIDO] } }),
+    prisma.orcamento.aggregate({ where: doMes, _sum: { totalNota: true } }),
   ]);
-  return { enviados, comErro, emMontagem, totalEnviado: soma._sum.totalNota?.toNumber() ?? 0 };
+  return { pendentes: qtdPendentes, valorPendente: numero(valorPendente._sum.totalNota) ?? 0, atendidosNoMes: atendidos, totalNoMes: numero(mes._sum.totalNota) ?? 0 };
 }

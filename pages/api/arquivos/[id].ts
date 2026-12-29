@@ -11,7 +11,7 @@ const INLINE = /^(image\/(jpeg|png|webp|gif)|audio\/[a-z0-9.+-]+|video\/mp4|appl
 
 export default rota({
   GET: {
-    permissao: ['atendimento.ver', 'interno.usar'],
+    permissao: ['atendimento.ver', 'interno.usar', 'orcamentos.ver', 'acesso.autorizados'],
     executar: async (req, ctx, res) => {
       const arquivo = await arquivoVisivel(ctx, idDaRota(req));
       const absoluto = caminhoAbsoluto(arquivo.caminho);

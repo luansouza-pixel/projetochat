@@ -1,4 +1,3 @@
-import { salvarArquivo } from '../arquivos/armazenamento';
 import { consultarErp } from '../erp/consultar';
 import { formatarMoeda, formatarQuantidade, lerConfig, tabelaDoEstado, textoProduto } from '../erp/mapear';
 import { dataSankhya } from '../erp/orcamentoSankhya';
@@ -8,7 +7,7 @@ import type { PassoMeusOrcamentos, PassoOrcamento, ProdutoConsulta } from '../fl
 import { prisma } from '../prisma';
 import { abrirCarrinho, adicionarItem, cancelarCarrinho, carrinhoAberto, ErroOrcamento, LIMITE_ITENS } from './carrinho';
 import { confirmarOrcamento } from './confirmar';
-import { gerarPdfOrcamento, nomeArquivoPdf } from './pdf';
+import { gerarPdfDoOrcamento } from './gerarPdf';
 
 // Passos "Orçamento" e "Meus orçamentos" do fluxo do bot. O motor (puro) só entrega a conversa a este módulo,
 // que usa o banco (carrinho em Orcamento RASCUNHO) e o ERP. Na simulação nada é gravado: o carrinho fica no subestado.
@@ -351,39 +350,6 @@ async function confirmar(e: EntradaOrcamento & { passo: PassoOrcamento }, sub: S
   if (arquivoId) saidas.push({ documentoArquivoId: arquivoId, legenda: `Orçamento nº ${o.nunota} válido até ${ddmm(o.validoAte)}. Encaminhe ao seu cliente.` });
   else saidas.push(TEXTOS_ORCAMENTO.semPdf);
   return { saidas, fim: 'proximo', gravacao: true };
-}
-
-/** Gera o PDF com os valores gravados (os do Sankhya), salva como arquivo da empresa e liga ao orçamento */
-export async function gerarPdfDoOrcamento(orcamentoId: number, instalador: string): Promise<number> {
-  const o = await prisma.orcamento.findUniqueOrThrow({
-    where: { id: orcamentoId },
-    include: { itens: { orderBy: { ordem: 'asc' } }, empresa: { select: { nome: true, cnpj: true } }, numeroAutorizado: { select: { filial: true } } },
-  });
-  if (!o.nunota || o.status !== 'ENVIADO') throw new ErroOrcamento('Orçamento sem número do Sankhya: o PDF não é gerado.');
-  const filial = o.numeroAutorizado?.filial ?? (o.codEmp ? await prisma.filial.findFirst({ where: { empresaId: o.empresaId, codigo: String(o.codEmp) } }) : null);
-  const pdf = await gerarPdfOrcamento({
-    empresa: o.empresa,
-    filial: filial ? { nome: filial.nome, endereco: [filial.endereco, filial.cidade, filial.uf].filter(Boolean).join(', ') || null, telefone: null } : null,
-    nunota: o.nunota,
-    teste: o.teste,
-    data: o.enviadoEm ?? o.criadoEm,
-    validoAte: o.validoAte ?? o.criadoEm,
-    instalador,
-    clienteNome: o.clienteNome ?? '',
-    clienteTelefone: o.clienteTelefone,
-    itens: o.itens.map((i) => ({
-      codProd: i.codProd,
-      descricao: i.descricao,
-      unidade: i.unidade,
-      quantidade: i.quantidade.toNumber(),
-      precoUnitario: i.precoUnitario?.toNumber() ?? 0,
-      total: i.total?.toNumber() ?? 0,
-    })),
-    totalNota: o.totalNota?.toNumber() ?? 0,
-  });
-  const arquivo = await salvarArquivo({ empresaId: o.empresaId, dados: pdf, nome: nomeArquivoPdf(o.nunota), mime: 'application/pdf', enviadoPorId: null });
-  await prisma.orcamento.update({ where: { id: o.id }, data: { arquivoId: arquivo.id } });
-  return arquivo.id;
 }
 
 // ---------- Meus orçamentos ----------

@@ -3,12 +3,12 @@ import type { Contexto } from '../../../../lib/auth';
 import { auditar, ErroHttp, exigir, idDaRota, inteiroOpcional, rota } from '../../../../lib/api';
 import { carregarConversa, exigirDonoOuGestor, numeroDaConversa } from '../../../../lib/conversas';
 import { orcamentoResumo, whereOrcamentosVisiveis } from '../../../../lib/orcamento/api';
+import { enviarOrcamento } from '../../../../lib/orcamento/enviar';
 import { prisma } from '../../../../lib/prisma';
-import { enfileirar, motivoParaNaoEnviar } from '../../../../lib/whatsapp/fila';
 
-/** Gravados no Sankhya, com PDF, do número autorizado desta conversa (de qualquer conversa dele) */
+/** Prontos (feitos no painel ou gravados no Sankhya) e não cancelados, do número autorizado desta conversa (de qualquer conversa dele) */
 const doCliente = (ctx: Contexto, numeroAutorizadoId: number): Prisma.OrcamentoWhereInput => ({
-  AND: [whereOrcamentosVisiveis(ctx), { numeroAutorizadoId, status: 'ENVIADO', arquivoId: { not: null } }],
+  AND: [whereOrcamentosVisiveis(ctx), { numeroAutorizadoId, status: { in: ['SALVO', 'ENVIADO'] }, situacao: { not: 'CANCELADO' } }],
 });
 
 export default rota({
@@ -20,7 +20,7 @@ export default rota({
       if (!numero) return [];
       const lista = await prisma.orcamento.findMany({
         where: doCliente(ctx, numero.id),
-        orderBy: { enviadoEm: { sort: 'desc', nulls: 'last' } },
+        orderBy: { criadoEm: 'desc' },
         take: 20,
         include: { numeroAutorizado: { select: { nome: true } } },
       });
@@ -40,16 +40,9 @@ export default rota({
       if (!orcamentoId) throw new ErroHttp(400, 'Escolha o orçamento.');
       const { numero, contato } = await numeroDaConversa(conversa);
       const o = numero && (await prisma.orcamento.findFirst({ where: { AND: [{ id: orcamentoId }, doCliente(ctx, numero.id)] } }));
-      if (!o || !o.arquivoId) throw new ErroHttp(404, 'Orçamento não encontrado.');
-      const motivo = await motivoParaNaoEnviar({ ...conversa, contato }, new Date());
-      if (motivo) throw new ErroHttp(400, motivo);
-      await enfileirar({
-        conversaId: conversa.id,
-        origem: 'OPERADOR',
-        autorId: ctx.usuario.id,
-        conteudo: { tipo: 'midia', midia: 'documento', arquivoId: o.arquivoId, legenda: `Orçamento nº ${o.nunota}` },
-      });
-      auditar(req, ctx, 'reenviar', 'orcamento', String(o.id), { conversaId: conversa.id });
+      if (!o) throw new ErroHttp(404, 'Orçamento não encontrado.');
+      await enviarOrcamento(ctx, o, { ...conversa, contato });
+      auditar(req, ctx, 'enviar', 'orcamento', String(o.id), { conversaId: conversa.id });
       return { ok: true };
     },
   },

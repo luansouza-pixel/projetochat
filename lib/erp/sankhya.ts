@@ -1,5 +1,5 @@
 import { createHash } from 'crypto';
-import { chamarErp, trecho } from './http';
+import { baixarErp, chamarErp, trecho } from './http';
 import { buscaParaSql, formasDaPalavra, lerNumero, mapearSankhya, nomeFilial, ordenarProdutos, palavrasDaBusca } from './mapear';
 import { ErroErp, ErroSemPermissao, type ConfigErp, type CredenciaisErp, type ProdutoErp, type ResultadoConsulta } from './tipos';
 
@@ -160,6 +160,23 @@ export async function chamarServico(
   return corpo.responseBody;
 }
 
+const LIMITE_FOTO = 5 * 1024 * 1024;
+
+/** Foto do cadastro do produto (campo IMAGEM). null = sem foto. O código já chega validado (só dígitos). */
+export async function baixarImagemSankhya(empresaId: number, config: ConfigErp, cred: CredenciaisErp, codProd: string): Promise<Buffer | null> {
+  const base = config.sankhya.modo === 'direto' ? `${config.sankhya.url.replace(/\/+$/, '')}/mge` : `${GATEWAY}/gateway/v1/mge`;
+  const baixar = (sessao: Sessao) => {
+    const cabecalhos: Record<string, string> = sessao.tipo === 'bearer' ? { Authorization: `Bearer ${sessao.valor}` } : { Cookie: `JSESSIONID=${sessao.valor}` };
+    if (sessao.xToken) cabecalhos['X-Token'] = sessao.xToken;
+    return baixarErp(`${base}/Produto@IMAGEM@CODPROD=${codProd}.dbimage`, cabecalhos, LIMITE_FOTO);
+  };
+  let r = await baixar(await obterSessao(empresaId, config, cred));
+  if (r.status === 401) r = await baixar(await obterSessao(empresaId, config, cred, true));
+  if (r.status === 404) return null;
+  if (r.status >= 400) throw new ErroErp(`O Sankhya não entregou a foto (HTTP ${r.status}).`);
+  return r.dados;
+}
+
 /** Registros do loadRecords (entities.entity com f0..fn, ou um objeto só quando há 1 registro) → objetos por nome de campo */
 export function lerRegistros(responseBody: unknown): Record<string, string | null>[] {
   type Campo = { name?: unknown };
@@ -282,6 +299,60 @@ async function lerPrecos(empresaId: number, config: ConfigErp, cred: Credenciais
   return preco;
 }
 
+/** Leitura do Estoque nas filiais exibidas: as da configuração; sem nenhuma marcada, as filiais do painel com código numérico */
+function leitorDeEstoque(empresaId: number, config: ConfigErp, cred: CredenciaisErp, nomesFiliais: Record<string, string>) {
+  const exibidas = config.sankhya.filiais.length ? config.sankhya.filiais : Object.keys(nomesFiliais).filter((c) => /^\d{1,6}$/.test(c));
+  return (codigos: string[], filtro = '') =>
+    carregarRegistros(
+      empresaId,
+      config,
+      cred,
+      'Estoque',
+      ['CODPROD', 'CODEMP', 'ESTOQUE', 'RESERVADO'],
+      `this.CODPROD IN (${marcadores(codigos.length)})${exibidas.length ? ` AND this.CODEMP IN (${marcadores(exibidas.length)})` : ''}${filtro}`,
+      [...codigos, ...exibidas].map((c) => ({ valor: c, tipo: 'I' }) as const),
+    );
+}
+
+/** Registros de Produto → produtos com saldo por filial e o preço vigente de cada tabela */
+async function detalharProdutos(empresaId: number, config: ConfigErp, cred: CredenciaisErp, base: Registro[], nomesFiliais: Record<string, string>): Promise<ProdutoErp[]> {
+  const lerEstoque = leitorDeEstoque(empresaId, config, cred, nomesFiliais);
+  const codigos = base.map((r) => r.CODPROD!);
+
+  const estoques = await lerEstoque(codigos);
+  const porProduto = new Map<string, Map<string, number>>();
+  for (const e of estoques) {
+    if (!e.CODPROD || !e.CODEMP) continue;
+    const emps = porProduto.get(e.CODPROD) ?? new Map<string, number>();
+    emps.set(e.CODEMP, (emps.get(e.CODEMP) ?? 0) + (lerNumero(e.ESTOQUE) ?? 0) - (lerNumero(e.RESERVADO) ?? 0));
+    porProduto.set(e.CODPROD, emps);
+  }
+
+  const precoDe = config.tabelas.some((t) => t.codTab) ? await lerPrecos(empresaId, config, cred, codigos) : () => null;
+
+  return base.map((r) => {
+    const codigo = r.CODPROD!;
+    const emps = [...(porProduto.get(codigo) ?? new Map<string, number>()).entries()].sort((a, b) => Number(a[0]) - Number(b[0]));
+    const estoquePorFilial = emps.map(([cod, quantidade]) => ({ codigo: cod, nome: nomeFilial(cod, nomesFiliais), quantidade }));
+    const p: ProdutoErp = {
+      codigo,
+      nome: r.DESCRPROD || codigo,
+      unidade: r.CODVOL || null,
+      estoque: estoquePorFilial.reduce((s, f) => s + f.quantidade, 0),
+      precos: {},
+      estoquePorFilial,
+    };
+    for (const t of config.tabelas) p.precos[t.codigo] = t.codTab ? precoDe(codigo, String(t.codTab)) : null;
+    return p;
+  });
+}
+
+/** Produtos ativos pelos códigos, de uma vez (salvar orçamento) */
+export async function lerProdutosSankhya(empresaId: number, config: ConfigErp, cred: CredenciaisErp, codigos: string[], nomesFiliais: Record<string, string>): Promise<ProdutoErp[]> {
+  const base = await carregarRegistros(empresaId, config, cred, 'Produto', ['CODPROD', 'DESCRPROD', 'CODVOL'], `this.ATIVO = 'S' AND this.CODPROD IN (${marcadores(codigos.length)})`, codigos.map((c) => ({ valor: c, tipo: 'I' }) as const));
+  return base.length ? detalharProdutos(empresaId, config, cred, base, nomesFiliais) : [];
+}
+
 /** Leitura sem SQL: Produto (ativos), Estoque (estoque − reservado por CODEMP) e preço vigente de cada tabela com CODTAB */
 export async function consultarSankhyaServicos(
   empresaId: number,
@@ -320,18 +391,7 @@ export async function consultarSankhyaServicos(
   );
   if (!achados.length) return { produtos: [], total: 0 };
 
-  // Filiais exibidas: as da configuração; sem nenhuma marcada, as filiais do painel com código numérico
-  const exibidas = config.sankhya.filiais.length ? config.sankhya.filiais : Object.keys(nomesFiliais).filter((c) => /^\d{1,6}$/.test(c));
-  const lerEstoque = (codigos: string[], filtro = '') =>
-    carregarRegistros(
-      empresaId,
-      config,
-      cred,
-      'Estoque',
-      ['CODPROD', 'CODEMP', 'ESTOQUE', 'RESERVADO'],
-      `this.CODPROD IN (${marcadores(codigos.length)})${exibidas.length ? ` AND this.CODEMP IN (${marcadores(exibidas.length)})` : ''}${filtro}`,
-      [...codigos, ...exibidas].map((c) => ({ valor: c, tipo: 'I' }) as const),
-    );
+  const lerEstoque = leitorDeEstoque(empresaId, config, cred, nomesFiliais);
 
   // Mais achados do que cabem na resposta: descobre quais têm saldo para eles virem primeiro
   let base = achados;
@@ -347,34 +407,7 @@ export async function consultarSankhyaServicos(
       .slice(0, config.maxResultados)
       .map((x) => x.registro);
   }
-  const codigos = base.map((r) => r.CODPROD!);
-
-  const estoques = await lerEstoque(codigos);
-  const porProduto = new Map<string, Map<string, number>>();
-  for (const e of estoques) {
-    if (!e.CODPROD || !e.CODEMP) continue;
-    const emps = porProduto.get(e.CODPROD) ?? new Map<string, number>();
-    emps.set(e.CODEMP, (emps.get(e.CODEMP) ?? 0) + (lerNumero(e.ESTOQUE) ?? 0) - (lerNumero(e.RESERVADO) ?? 0));
-    porProduto.set(e.CODPROD, emps);
-  }
-
-  const precoDe = config.tabelas.some((t) => t.codTab) ? await lerPrecos(empresaId, config, cred, codigos) : () => null;
-
-  const produtos: ProdutoErp[] = base.map((r) => {
-    const codigo = r.CODPROD!;
-    const emps = [...(porProduto.get(codigo) ?? new Map<string, number>()).entries()].sort((a, b) => Number(a[0]) - Number(b[0]));
-    const estoquePorFilial = emps.map(([cod, quantidade]) => ({ codigo: cod, nome: nomeFilial(cod, nomesFiliais), quantidade }));
-    const p: ProdutoErp = {
-      codigo,
-      nome: r.DESCRPROD || codigo,
-      unidade: r.CODVOL || null,
-      estoque: estoquePorFilial.reduce((s, f) => s + f.quantidade, 0),
-      precos: {},
-      estoquePorFilial,
-    };
-    for (const t of config.tabelas) p.precos[t.codigo] = t.codTab ? precoDe(codigo, String(t.codTab)) : null;
-    return p;
-  });
+  const produtos = await detalharProdutos(empresaId, config, cred, base, nomesFiliais);
   return { produtos: ordenarProdutos(produtos, termo), total: achados.length, ...(totalParcial ? { totalParcial } : {}), amostra: { servicos: true, primeiroRegistro: base[0] } };
 }
 
@@ -393,6 +426,10 @@ const gl = globalThis as unknown as { __leituraServicosSankhya?: Map<number, num
 const usaServicosAte = (gl.__leituraServicosSankhya ??= new Map());
 const UMA_HORA_MS = 3600 * 1000;
 
+/** Esta empresa lê produtos pelos serviços (fixado, ou o SQL já foi recusado) */
+export const lePorServicos = (empresaId: number, config: ConfigErp) =>
+  config.sankhya.leitura === 'servicos' || ((config.sankhya.leitura ?? 'auto') === 'auto' && (usaServicosAte.get(empresaId) ?? 0) > Date.now());
+
 /** Consulta de produtos: SQL, serviços padrão ou automático (SQL e, se recusado por permissão, serviços) */
 export async function consultarSankhya(
   empresaId: number,
@@ -402,7 +439,7 @@ export async function consultarSankhya(
   nomesFiliais: Record<string, string> = {},
 ): Promise<ResultadoConsulta> {
   const leitura = config.sankhya.leitura ?? 'auto';
-  if (leitura === 'servicos' || (leitura === 'auto' && (usaServicosAte.get(empresaId) ?? 0) > Date.now())) {
+  if (lePorServicos(empresaId, config)) {
     return consultarSankhyaServicos(empresaId, config, cred, busca, nomesFiliais);
   }
   try {

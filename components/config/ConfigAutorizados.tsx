@@ -1,4 +1,5 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
+import { enviarArquivo, urlArquivo } from '../../lib/arquivosCliente';
 import { api, formatarTelefone, useDados } from '../../lib/cliente';
 import { AreaTexto, Botao, Campo, Celula, Marcador, Mensagem, Modal, Painel, Selecao, Selo, Tabela, useUi } from '../ui';
 
@@ -16,6 +17,8 @@ type Autorizado = {
   assistente: boolean;
   ativo: boolean;
   observacao: string | null;
+  endereco: string | null;
+  logoArquivoId: number | null;
   situacao: Situacao;
   vendedor: Ref | null;
   filial: Ref | null;
@@ -28,9 +31,9 @@ type RespostaCodigo = { codigo: string; codigoExpiraEm: string; autorizado: Auto
 type RespostaEdicao = { autorizado: Autorizado; codigo?: string; codigoExpiraEm?: string };
 type ResultadoImportacao = { aceitos: number; rejeitados: number; erros: { linha: number; motivo: string }[] };
 
-type Form = { id: number; nome: string; telefone: string; tipo: Tipo; codParc: string; vendedorId: string; filialId: string; observacao: string; testador: boolean; assistente: boolean };
+type Form = { id: number; nome: string; telefone: string; tipo: Tipo; codParc: string; vendedorId: string; filialId: string; observacao: string; endereco: string; logoArquivoId: number | null; testador: boolean; assistente: boolean };
 
-const FORM_VAZIO: Form = { id: 0, nome: '', telefone: '', tipo: 'INSTALADOR', codParc: '', vendedorId: '', filialId: '', observacao: '', testador: false, assistente: false };
+const FORM_VAZIO: Form = { id: 0, nome: '', telefone: '', tipo: 'INSTALADOR', codParc: '', vendedorId: '', filialId: '', observacao: '', endereco: '', logoArquivoId: null, testador: false, assistente: false };
 
 const NOME_SITUACAO: Record<Situacao, string> = {
   ATIVO: 'Ativo',
@@ -100,6 +103,51 @@ function FormAcesso({ inicial, opcoes }: { inicial: ConfigBot; opcoes: Opcoes | 
   );
 }
 
+const LIMITE_LOGO = 2 * 1024 * 1024;
+
+/** Logo do instalador, usada no topo do PDF de orçamento */
+function CampoLogo({ arquivoId, aoMudar }: { arquivoId: number | null; aoMudar: (id: number | null) => void }) {
+  const { cores, avisar } = useUi();
+  const [enviando, setEnviando] = useState(false);
+  const seletor = useRef<HTMLInputElement>(null);
+  const escolher = async (arquivo: File | undefined) => {
+    if (!arquivo) return;
+    if (!['image/jpeg', 'image/png'].includes(arquivo.type) || arquivo.size > LIMITE_LOGO) return avisar('A logo precisa ser uma imagem JPG ou PNG de até 2 MB.');
+    setEnviando(true);
+    try {
+      aoMudar((await enviarArquivo(arquivo, arquivo.name)).id);
+    } catch (e) {
+      avisar((e as Error).message);
+    } finally {
+      setEnviando(false);
+    }
+  };
+  return (
+    <div style={{ marginBottom: 12 }}>
+      <span style={{ display: 'block', fontSize: 12, fontWeight: 600, color: cores.textMuted, marginBottom: 4 }}>Logo (sai no PDF do orçamento)</span>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+        {arquivoId && (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img src={urlArquivo(arquivoId)} alt="Logo do instalador" style={{ width: 96, height: 56, objectFit: 'contain', borderRadius: 8, border: `1px solid ${cores.border}`, backgroundColor: '#FFF' }} />
+        )}
+        <Botao variante="secundario" disabled={enviando} onClick={() => seletor.current?.click()}>{enviando ? 'Enviando…' : arquivoId ? 'Trocar' : 'Escolher imagem'}</Botao>
+        {arquivoId && <Botao variante="link" onClick={() => aoMudar(null)}>Remover</Botao>}
+        <input
+          ref={seletor}
+          type="file"
+          accept="image/jpeg,image/png"
+          hidden
+          aria-label="Logo do instalador"
+          onChange={(e) => {
+            escolher(e.target.files?.[0]);
+            e.target.value = '';
+          }}
+        />
+      </div>
+    </div>
+  );
+}
+
 export function ConfigAutorizados() {
   const { cores, avisar } = useUi();
   const [busca, setBusca] = useState('');
@@ -138,6 +186,8 @@ export function ConfigAutorizados() {
       vendedorId: form.vendedorId ? Number(form.vendedorId) : null,
       filialId: form.filialId ? Number(form.filialId) : null,
       observacao: form.observacao || null,
+      endereco: form.endereco.trim() || null,
+      logoArquivoId: form.logoArquivoId,
       testador: form.testador,
       assistente: form.assistente,
     };
@@ -205,6 +255,8 @@ export function ConfigAutorizados() {
       vendedorId: a.vendedor ? String(a.vendedor.id) : '',
       filialId: a.filial ? String(a.filial.id) : '',
       observacao: a.observacao || '',
+      endereco: a.endereco || '',
+      logoArquivoId: a.logoArquivoId,
       testador: a.testador,
       assistente: a.assistente,
     });
@@ -284,6 +336,8 @@ export function ConfigAutorizados() {
             <option value="">—</option>
             {(opcoes?.filiais || []).map((f) => <option key={f.id} value={f.id}>{f.nome}</option>)}
           </Selecao>
+          <Campo rotulo="Endereço (sai no PDF do orçamento)" placeholder="Rua, número, bairro, cidade/UF" maxLength={200} value={form.endereco} onChange={(e) => setForm({ ...form, endereco: e.target.value })} />
+          <CampoLogo arquivoId={form.logoArquivoId} aoMudar={(logoArquivoId) => setForm((f) => f && { ...f, logoArquivoId })} />
           <AreaTexto rotulo="Observação" rows={2} value={form.observacao} onChange={(e) => setForm({ ...form, observacao: e.target.value })} />
           <p style={{ fontSize: 12, color: cores.textMuted, margin: 0 }}>
             {form.id

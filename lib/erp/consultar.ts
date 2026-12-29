@@ -4,8 +4,8 @@ import { prisma } from '../prisma';
 import { erroAmigavel } from './erroAmigavel';
 import { limparBusca, lerConfig, ordenarProdutos } from './mapear';
 import { consultarRest } from './rest';
-import { consultarSankhya } from './sankhya';
-import { CHAVES_CREDENCIAIS_ERP, ErroErp, type ConfigErp, type CredenciaisErp, type ResultadoConsulta } from './tipos';
+import { consultarSankhya, lePorServicos, lerProdutosSankhya } from './sankhya';
+import { CHAVES_CREDENCIAIS_ERP, ErroErp, type ConfigErp, type CredenciaisErp, type ProdutoErp, type ResultadoConsulta } from './tipos';
 
 // Ponto único de consulta ao ERP (tela de estoque, fluxo do bot, simulador, botão "Testar").
 // Ao vivo, com cache curto por empresa + texto buscado para não sobrecarregar o ERP.
@@ -97,6 +97,25 @@ export async function consultarErp(empresaId: number, busca: string, opcoes: { s
     await prisma.integracaoErp.update({ where: { empresaId }, data: { ultimoErro: mensagem.slice(0, 500) } }).catch(() => {});
     throw e instanceof ErroErp ? e : new ErroErp(mensagem);
   }
+}
+
+/** Produtos pelos códigos exatos, com preço e saldo de agora (sem cache): base do orçamento feito no painel. */
+export async function produtosPorCodigo(empresaId: number, codigos: string[]): Promise<{ produtos: Map<string, ProdutoErp>; config: ConfigErp }> {
+  const integracao = await prisma.integracaoErp.findUnique({ where: { empresaId } });
+  if (!integracao || !integracao.ativo) throw new ErroErp('A integração com o ERP não está ligada (Configurações → Integração ERP).');
+  const config = lerConfig(integracao.config);
+  const mapa = (lista: ProdutoErp[]) => ({ produtos: new Map(lista.map((p) => [p.codigo, p])), config });
+  if (integracao.tipo === 'SANKHYA' && lePorServicos(empresaId, config)) {
+    return mapa(await lerProdutosSankhya(empresaId, config, decifrarCredenciais(integracao.credenciais), codigos, await nomesFiliaisErp(empresaId)));
+  }
+  // SQL livre ou API REST só sabem buscar por texto: uma consulta por código
+  const achados: ProdutoErp[] = [];
+  for (let i = 0; i < codigos.length; i += 4) {
+    const lote = codigos.slice(i, i + 4);
+    const respostas = await Promise.all(lote.map((c) => consultarErp(empresaId, c, { semCache: true, limite: 30 })));
+    respostas.forEach((r, n) => achados.push(...r.produtos.filter((p) => p.codigo === lote[n])));
+  }
+  return mapa(achados);
 }
 
 /** A conexão com o ERP (credenciais, SQL, códigos) é configurada só pelo administrador da plataforma */

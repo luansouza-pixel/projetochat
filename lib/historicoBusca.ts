@@ -1,4 +1,4 @@
-// Últimas buscas da tela de Estoque (guardadas no navegador, por usuário).
+// Últimas buscas de produto em Novo orçamento (guardadas no navegador, por usuário).
 
 /** Termo aparado no início, sem repetir (maiúsculas não contam), no máximo `max` */
 export function lembrarBusca(lista: string[], termo: string, max = 8): string[] {

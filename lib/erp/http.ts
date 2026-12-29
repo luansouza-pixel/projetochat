@@ -39,6 +39,18 @@ export async function chamarErp(url: string, init: RequestInit & { rotulo?: stri
   return { status: resposta.status, corpo, texto };
 }
 
+/** Baixa um arquivo do ERP (foto do produto). null = resposta vazia; acima do limite também não serve. */
+export async function baixarErp(url: string, cabecalhos: Record<string, string>, limite: number): Promise<{ status: number; dados: Buffer | null }> {
+  let resposta: Response;
+  try {
+    resposta = await fetch(url, { headers: cabecalhos, signal: AbortSignal.timeout(TEMPO_LIMITE_ERP_MS), cache: 'no-store' });
+  } catch {
+    throw new ErroConexaoErp('O ERP não respondeu à busca da foto.');
+  }
+  const dados = Buffer.from(await resposta.arrayBuffer());
+  return { status: resposta.status, dados: dados.length && dados.length <= limite ? dados : null };
+}
+
 /** Trecho curto da resposta para mostrar no erro, sem despejar páginas inteiras */
 export function trecho(texto: string, max = 200): string {
   const t = texto.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();

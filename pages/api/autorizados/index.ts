@@ -48,6 +48,8 @@ export default rota({
           vendedorId: dados.vendedorId ?? null,
           filialId: dados.filialId ?? null,
           observacao: dados.observacao ?? null,
+          endereco: dados.endereco ?? null,
+          logoArquivoId: dados.logoArquivoId ?? null,
           testador: dados.testador ?? false,
           assistente: dados.assistente ?? false,
         },

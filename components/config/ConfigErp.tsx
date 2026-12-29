@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { api, useDados } from '../../lib/cliente';
 import { configPadrao, SQL_SANKHYA_PADRAO, type ConfigErp as Config, type ConfigOrcamento, type ProdutoErp, type TabelaPreco } from '../../lib/erp/tipos';
+import { FotoProduto } from '../FotoProduto';
 import { AreaTexto, Botao, Campo, Celula, Marcador, Mensagem, Painel, Selecao, Selo, Tabela, useUi } from '../ui';
 
 type Tipo = 'SANKHYA' | 'REST';
@@ -235,7 +236,7 @@ function Formulario({ inicial, aoSalvar }: { inicial: Integracao; aoSalvar: () =
   return (
     <Painel
       titulo="Integração com o ERP"
-      subtitulo="Produto, quantidade disponível e preços consultados ao vivo no ERP. Usada pela tela de Estoque e pelo passo “Consulta de produto” do fluxo."
+      subtitulo="Produto, quantidade disponível e preços consultados ao vivo no ERP. Usada nos orçamentos, na consulta rápida (Ctrl + K) e pelo passo “Consulta de produto” do fluxo."
       acao={<Botao onClick={salvar} disabled={salvando}>{salvando ? 'Salvando…' : 'Salvar'}</Botao>}
     >
       <CartaoStatus status={inicial} original={inicial.ultimoErro} />
@@ -246,7 +247,7 @@ function Formulario({ inicial, aoSalvar }: { inicial: Integracao; aoSalvar: () =
       {secao(
         'Conexão',
         <>
-          <Marcador rotulo="Integração ligada" descricao="Desligada, o bot responde que a consulta está indisponível e a tela de Estoque não busca." checked={ativo} onChange={setAtivo} />
+          <Marcador rotulo="Integração ligada" descricao="Desligada, o bot responde que a consulta está indisponível e o painel não busca produtos." checked={ativo} onChange={setAtivo} />
           <div style={grade}>
             <Selecao rotulo="Tipo de ERP" value={tipo} onChange={(e) => { setTipo(e.target.value as Tipo); setTeste(null); setErroTeste(null); }}>
               <option value="SANKHYA">Sankhya</option>
@@ -454,57 +455,38 @@ function Formulario({ inicial, aoSalvar }: { inicial: Integracao; aoSalvar: () =
   );
 }
 
-/**
- * Tabela de produtos (Estoque, teste do ERP, assistente).
- * filial: mostra a quantidade daquela filial (código) em "Disponível"; porFilial: uma coluna por filial;
- * acao: última coluna (ex.: botão "+ Orçamento").
- */
-export function TabelaProdutos({
-  produtos,
-  tabelas,
-  filial,
-  porFilial,
-  acao,
-}: {
-  produtos: ProdutoErp[];
-  tabelas: TabelaPreco[];
-  filial?: string;
-  porFilial?: boolean;
-  acao?: (p: ProdutoErp) => React.ReactNode;
-}) {
+/** Tabela de produtos (teste do ERP, assistente) */
+export function TabelaProdutos({ produtos, tabelas }: { produtos: ProdutoErp[]; tabelas: TabelaPreco[] }) {
   const { cores } = useUi();
-  const filiais = porFilial ? [...new Map(produtos.flatMap((p) => p.estoquePorFilial ?? []).map((f) => [f.codigo, f.nome])).entries()].sort((a, b) => Number(a[0]) - Number(b[0])) : [];
   const qtd = (n: number | null, unidade: string | null) => (
     <span style={{ color: n !== null && n <= 0 ? cores.danger : undefined, fontWeight: 600 }}>
       {n === null ? '—' : n.toLocaleString('pt-BR', { maximumFractionDigits: 3 })}
       {n !== null && unidade ? ` ${unidade}` : ''}
     </span>
   );
-  const disponivel = (p: ProdutoErp) => (filial ? (p.estoquePorFilial?.find((f) => f.codigo === filial)?.quantidade ?? 0) : p.estoque);
   return (
     <Tabela
       colunas={[
         { titulo: 'Código' },
         { titulo: 'Produto' },
         { titulo: 'Disponível', alinhar: 'right' },
-        ...filiais.map(([, nome]) => ({ titulo: nome, alinhar: 'right' as const })),
         ...tabelas.map((t) => ({ titulo: t.nome, alinhar: 'right' as const })),
-        ...(acao ? [{ titulo: '' }] : []),
       ]}
-      larguraMinima={520 + (tabelas.length + filiais.length) * 90 + (acao ? 110 : 0)}
+      larguraMinima={520 + tabelas.length * 90}
     >
       {produtos.map((p) => (
         <tr key={p.codigo}>
           <Celula>{p.codigo}</Celula>
-          <Celula>{p.nome}</Celula>
-          <Celula alinhar="right">{qtd(disponivel(p), p.unidade)}</Celula>
-          {filiais.map(([codigo]) => (
-            <Celula key={codigo} alinhar="right">{qtd(p.estoquePorFilial?.find((f) => f.codigo === codigo)?.quantidade ?? 0, null)}</Celula>
-          ))}
+          <Celula>
+            <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
+              <FotoProduto codigo={p.codigo} nome={p.nome} lado={36} />
+              {p.nome}
+            </div>
+          </Celula>
+          <Celula alinhar="right">{qtd(p.estoque, p.unidade)}</Celula>
           {tabelas.map((t) => (
             <Celula key={t.codigo} alinhar="right">{moeda(p.precos[t.codigo])}</Celula>
           ))}
-          {acao && <Celula>{acao(p)}</Celula>}
         </tr>
       ))}
     </Tabela>

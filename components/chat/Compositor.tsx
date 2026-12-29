@@ -29,7 +29,7 @@ function BotaoIcone({ rotulo, dica, ativo, onClick, children }: { rotulo: string
 }
 
 /** O que os botões rápidos do chat podem fazer no campo */
-export type ControleCompositor = { inserir: (texto: string) => void; abrirRespostas: () => void };
+export type ControleCompositor = { inserir: (texto: string, foto?: File | null) => void; abrirRespostas: () => void };
 
 const SEM_RESPOSTAS: RespostaRapida[] = [];
 const ALTURA_MAXIMA = 150;
@@ -172,7 +172,11 @@ export function Compositor({
     campo.current?.focus();
   };
   useImperativeHandle(controle, () => ({
-    inserir: acrescentar,
+    // A foto do produto entra como anexo, com o texto de legenda; um anexo já escolhido não é trocado
+    inserir: (novo, foto) => {
+      acrescentar(novo);
+      if (foto && !pendente) escolher(foto);
+    },
     abrirRespostas: () => {
       setMarcada(0);
       setListaPeloBotao((aberta) => !aberta);

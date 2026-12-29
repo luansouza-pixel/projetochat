@@ -1,124 +1,206 @@
 import React, { useState } from 'react';
 import { api, useDados } from '../lib/cliente';
+import { FotoProduto } from './FotoProduto';
+import { ModalEnviarOrcamento } from './orcamento/ModalEnviarOrcamento';
+import { NovoOrcamento } from './orcamento/NovoOrcamento';
 import { useSessao } from './Sessao';
-import { Botao, Campo, Celula, Mensagem, Modal, Painel, Selecao, Selo, Tabela, useUi } from './ui';
+import { Botao, Campo, Celula, Mensagem, Modal, Painel, Selo, Tabela, useUi } from './ui';
 
-// Orçamentos feitos pelo WhatsApp (gravados no Sankhya): filtros, lista e detalhe com itens e o PDF.
+// Orçamentos feitos no painel e pelo WhatsApp: pendentes, atendidos e cancelados, com PDF e envio por mensagem.
 
-type Status = 'RASCUNHO' | 'ENVIANDO' | 'ENVIADO' | 'ERRO' | 'CONVERTIDO' | 'EXPIRADO' | 'CANCELADO';
-type Resumo = { id: number; nunota: number | null; status: Status; teste: boolean; instalador: string | null; clienteNome: string | null; totalNota: number | null; criadoEm: string; validoAte: string | null };
+type Status = 'RASCUNHO' | 'ENVIANDO' | 'ENVIADO' | 'ERRO' | 'CONVERTIDO' | 'EXPIRADO' | 'CANCELADO' | 'SALVO';
+type Situacao = 'PENDENTE' | 'ATENDIDO' | 'CANCELADO';
+type Resumo = {
+  id: number;
+  numero: number;
+  nunota: number | null;
+  status: Status;
+  situacao: Situacao;
+  /** Concluído: pode ser enviado e marcado */
+  pronto: boolean;
+  teste: boolean;
+  instalador: string | null;
+  clienteNome: string | null;
+  totalNota: number | null;
+  criadoEm: string;
+  validoAte: string | null;
+};
 type Lista = { itens: Resumo[]; total: number; pagina: number; porPagina: number };
 type Detalhe = Resumo & {
-  telefoneInstalador: string | null;
   codParc: number | null;
   codEmp: number | null;
   clienteTelefone: string | null;
-  totalProdutos: number | null;
   enviadoEm: string | null;
-  conversaId: number | null;
+  tabelaNome: string | null;
+  criadoPor: string | null;
+  atendidoEm: string | null;
   erro: string | null;
   arquivo: { id: number; nome: string } | null;
   itens: { codProd: number; descricao: string; unidade: string | null; quantidade: number; precoUnitario: number | null; total: number | null }[];
 };
+type ResumoMes = { pendentes: number; valorPendente: number; atendidosNoMes: number; totalNoMes: number };
 
-const NOMES_STATUS: Record<Status, string> = {
-  RASCUNHO: 'Em montagem',
-  ENVIANDO: 'Gravando',
-  ENVIADO: 'Enviado',
-  ERRO: 'Com erro',
-  CONVERTIDO: 'Convertido',
-  EXPIRADO: 'Expirado',
-  CANCELADO: 'Cancelado',
-};
+const ABAS: { id: Situacao | ''; nome: string }[] = [
+  { id: 'PENDENTE', nome: 'Pendentes' },
+  { id: 'ATENDIDO', nome: 'Atendidos' },
+  { id: 'CANCELADO', nome: 'Cancelados' },
+  { id: '', nome: 'Todos' },
+];
+const NOME_SITUACAO: Record<Situacao, string> = { PENDENTE: 'Pendente', ATENDIDO: 'Atendido', CANCELADO: 'Cancelado' };
 
 const moeda = (n: number | null | undefined) => (n === null || n === undefined ? '—' : n.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' }));
 const data = (iso: string | null | undefined) => (iso ? new Date(iso).toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' }) : '—');
 const quantidade = (n: number) => n.toLocaleString('pt-BR', { maximumFractionDigits: 3 });
+const venceu = (o: Resumo) => o.situacao === 'PENDENTE' && !!o.validoAte && new Date(o.validoAte) < new Date();
 
-type Filtros = { status: string; instalador: string; cliente: string; de: string; ate: string; teste: boolean };
-const FILTROS_VAZIOS: Filtros = { status: '', instalador: '', cliente: '', de: '', ate: '', teste: false };
-type ResumoMes = { enviados: number; comErro: number; emMontagem: number; totalEnviado: number };
+type Filtros = { instalador: string; cliente: string; de: string; ate: string };
+const SEM_FILTROS: Filtros = { instalador: '', cliente: '', de: '', ate: '' };
 
-function urlDaLista(f: Filtros, pagina: number) {
+function urlDaLista(situacao: Situacao | '', f: Filtros, pagina: number) {
   const q = new URLSearchParams();
-  if (f.status) q.set('status', f.status);
-  if (f.instalador.trim()) q.set('instalador', f.instalador.trim());
-  if (f.cliente.trim()) q.set('cliente', f.cliente.trim());
-  if (f.de) q.set('de', f.de);
-  if (f.ate) q.set('ate', f.ate);
-  if (f.teste) q.set('teste', '1');
+  if (situacao) q.set('situacao', situacao);
+  for (const [nome, valor] of Object.entries(f)) if (valor.trim()) q.set(nome, valor.trim());
   q.set('pagina', String(pagina));
   return `/api/orcamentos?${q}`;
 }
 
+function SeloSituacao({ o }: { o: Resumo }) {
+  const { cores } = useUi();
+  if (o.status === 'ERRO') return <Selo cor={cores.danger}>Com erro</Selo>;
+  if (o.status === 'ENVIANDO') return <Selo cor={cores.warning}>Gravando</Selo>;
+  if (o.status === 'RASCUNHO') return <Selo cor={cores.textMuted}>Em montagem</Selo>;
+  const cor = o.situacao === 'ATENDIDO' ? cores.success : o.situacao === 'CANCELADO' ? cores.textMuted : cores.warning;
+  return <Selo cor={cor}>{NOME_SITUACAO[o.situacao]}</Selo>;
+}
+
 export function TelaOrcamentos() {
-  const { cores, isMobile } = useUi();
-  const [edicao, setEdicao] = useState<Filtros>(FILTROS_VAZIOS);
-  const [aplicados, setAplicados] = useState<Filtros>(FILTROS_VAZIOS);
+  const { cores, isMobile, avisar } = useUi();
+  const { pode } = useSessao();
+  const [criando, setCriando] = useState(false);
+  const [situacao, setSituacao] = useState<Situacao | ''>('PENDENTE');
+  const [edicao, setEdicao] = useState<Filtros>(SEM_FILTROS);
+  const [aplicados, setAplicados] = useState<Filtros>(SEM_FILTROS);
   const [pagina, setPagina] = useState(1);
   const [abertoId, setAbertoId] = useState<number | null>(null);
-  const { dados, erro } = useDados<Lista>(urlDaLista(aplicados, pagina));
-  const { dados: resumo } = useDados<ResumoMes>('/api/orcamentos/resumo', 30000);
-  const { dados: deTeste } = useDados<Lista>(urlDaLista({ ...FILTROS_VAZIOS, status: 'ENVIADO', teste: true }, 1));
+  const [enviar, setEnviar] = useState<Resumo | null>(null);
+  const [mudando, setMudando] = useState<number | null>(null);
+  const lista = useDados<Lista>(urlDaLista(situacao, aplicados, pagina), 30000);
+  const resumo = useDados<ResumoMes>('/api/orcamentos/resumo', 30000);
+  const { dados: deTeste } = useDados<Lista>('/api/orcamentos?status=ENVIADO&teste=1');
+  const { dados, erro } = lista;
 
-  const filtrar = () => {
-    setAplicados(edicao);
+  const atualizar = () => {
+    lista.recarregar();
+    resumo.recarregar();
+  };
+  if (criando) {
+    return (
+      <NovoOrcamento
+        aoFechar={() => {
+          setCriando(false);
+          atualizar();
+        }}
+      />
+    );
+  }
+
+  const filtrar = (f: Filtros) => {
+    setEdicao(f);
+    setAplicados(f);
     setPagina(1);
   };
+  const comEnter = (e: React.KeyboardEvent) => e.key === 'Enter' && filtrar(edicao);
+  const temFiltro = Object.values(aplicados).some(Boolean);
   const paginas = dados ? Math.max(1, Math.ceil(dados.total / dados.porPagina)) : 1;
-  const corStatus = (s: Status) => (s === 'ENVIADO' || s === 'CONVERTIDO' ? cores.success : s === 'ERRO' ? cores.danger : s === 'ENVIANDO' || s === 'RASCUNHO' ? cores.warning : cores.textMuted);
+
+  const mudarSituacao = async (o: Resumo, nova: Situacao) => {
+    if (nova === 'CANCELADO' && !window.confirm(`Cancelar o orçamento nº ${o.numero}? Ele vai para Cancelados e não pode mais ser enviado.`)) return;
+    setMudando(o.id);
+    try {
+      await api(`/api/orcamentos/${o.id}`, { metodo: 'PATCH', corpo: { situacao: nova } });
+      avisar(nova === 'ATENDIDO' ? `Orçamento nº ${o.numero} atendido.` : nova === 'CANCELADO' ? `Orçamento nº ${o.numero} cancelado.` : `Orçamento nº ${o.numero} voltou para Pendentes.`, 'ok');
+      setAbertoId(null);
+      atualizar();
+    } catch (e) {
+      avisar((e as Error).message);
+    } finally {
+      setMudando(null);
+    }
+  };
 
   return (
-    <Painel titulo="Orçamentos" subtitulo="Feitos pelos instaladores no WhatsApp e gravados no Sankhya. Preços e totais são os calculados pelo Sankhya.">
-      <div style={{ display: 'grid', gridTemplateColumns: isMobile ? '1fr 1fr' : 'repeat(auto-fit, minmax(150px, 1fr))', gap: 10, marginBottom: 18 }}>
+    <Painel titulo="Orçamentos" subtitulo="Feitos aqui no painel e pelos instaladores no WhatsApp." acao={<Botao onClick={() => setCriando(true)}>+ Novo orçamento</Botao>}>
+      <div style={{ display: 'grid', gridTemplateColumns: isMobile ? '1fr 1fr' : 'repeat(4, 1fr)', gap: 10, marginBottom: 18 }}>
         {(
           [
-            ['Enviados no mês', resumo ? String(resumo.enviados) : '—', cores.success],
-            ['Com erro', resumo ? String(resumo.comErro) : '—', cores.danger],
-            ['Em montagem', resumo ? String(resumo.emMontagem) : '—', cores.warning],
-            ['Total enviado', resumo ? moeda(resumo.totalEnviado) : '—', cores.accent],
+            ['Pendentes', resumo.dados ? String(resumo.dados.pendentes) : '—'],
+            ['Valor pendente', moeda(resumo.dados?.valorPendente)],
+            ['Atendidos no mês', resumo.dados ? String(resumo.dados.atendidosNoMes) : '—'],
+            ['Orçado no mês', moeda(resumo.dados?.totalNoMes)],
           ] as const
-        ).map(([rotulo, valor, cor]) => (
-          <div key={rotulo} style={{ border: `1px solid ${cores.border}`, borderLeft: `3px solid ${cor}`, borderRadius: 10, padding: '10px 12px' }}>
-            <div style={{ fontSize: 11, color: cores.textMuted, fontWeight: 600 }}>{rotulo}</div>
-            <div style={{ fontSize: 18, fontWeight: 700, color: cores.textMain, marginTop: 2 }}>{valor}</div>
+        ).map(([rotulo, valor]) => (
+          <div key={rotulo} style={{ border: `1px solid ${cores.border}`, borderRadius: 10, padding: '10px 12px' }}>
+            <div style={{ fontSize: 12, color: cores.textMuted }}>{rotulo}</div>
+            <div className="fc-num" style={{ fontSize: 18, fontWeight: 700, color: cores.textMain, marginTop: 2 }}>{valor}</div>
           </div>
         ))}
       </div>
+
+      <div role="tablist" aria-label="Situação" style={{ display: 'flex', gap: 4, overflowX: 'auto', borderBottom: `1px solid ${cores.border}`, marginBottom: 14 }}>
+        {ABAS.map((a) => (
+          <button
+            key={a.nome}
+            type="button"
+            role="tab"
+            aria-selected={situacao === a.id}
+            onClick={() => {
+              setSituacao(a.id);
+              setPagina(1);
+            }}
+            style={{ padding: '9px 14px', background: 'none', border: 'none', borderBottom: `2px solid ${situacao === a.id ? cores.accentTexto : 'transparent'}`, color: situacao === a.id ? cores.accentTexto : cores.textMuted, fontWeight: 600, fontSize: 13, cursor: 'pointer', whiteSpace: 'nowrap' }}
+          >
+            {a.nome}
+          </button>
+        ))}
+      </div>
+
       <div style={{ display: 'grid', gridTemplateColumns: isMobile ? '1fr 1fr' : 'repeat(auto-fit, minmax(140px, 1fr))', gap: 10, alignItems: 'end', marginBottom: 6 }}>
-        <Selecao rotulo="Situação" value={edicao.status} onChange={(e) => setEdicao({ ...edicao, status: e.target.value })}>
-          <option value="">Todas (menos em montagem)</option>
-          {(Object.keys(NOMES_STATUS) as Status[]).map((s) => (
-            <option key={s} value={s}>{NOMES_STATUS[s]}</option>
-          ))}
-        </Selecao>
-        <Campo rotulo="Instalador" placeholder="Parte do nome" value={edicao.instalador} onChange={(e) => setEdicao({ ...edicao, instalador: e.target.value })} onKeyDown={(e) => e.key === 'Enter' && filtrar()} />
-        <Campo rotulo="Cliente" placeholder="Parte do nome" value={edicao.cliente} onChange={(e) => setEdicao({ ...edicao, cliente: e.target.value })} onKeyDown={(e) => e.key === 'Enter' && filtrar()} />
+        <Campo rotulo="Instalador" placeholder="Parte do nome" value={edicao.instalador} onChange={(e) => setEdicao({ ...edicao, instalador: e.target.value })} onKeyDown={comEnter} />
+        <Campo rotulo="Cliente" placeholder="Parte do nome" value={edicao.cliente} onChange={(e) => setEdicao({ ...edicao, cliente: e.target.value })} onKeyDown={comEnter} />
         <Campo rotulo="De" type="date" value={edicao.de} onChange={(e) => setEdicao({ ...edicao, de: e.target.value })} />
         <Campo rotulo="Até" type="date" value={edicao.ate} onChange={(e) => setEdicao({ ...edicao, ate: e.target.value })} />
-        <div style={{ marginBottom: 12 }}>
-          <Botao onClick={filtrar}>Filtrar</Botao>
+        <div style={{ marginBottom: 12, display: 'flex', gap: 6 }}>
+          <Botao variante="secundario" onClick={() => filtrar(edicao)}>Filtrar</Botao>
+          {temFiltro && <Botao variante="link" onClick={() => filtrar(SEM_FILTROS)}>Limpar</Botao>}
         </div>
       </div>
 
       {erro && !dados && <Mensagem>{erro}</Mensagem>}
       {!dados && !erro && <Mensagem>Carregando…</Mensagem>}
-      {dados && dados.itens.length === 0 && <Mensagem>Nenhum orçamento encontrado com esses filtros.</Mensagem>}
+      {dados && dados.itens.length === 0 && <Mensagem>{temFiltro ? 'Nenhum orçamento encontrado com esses filtros.' : situacao === 'PENDENTE' ? 'Nenhum orçamento pendente.' : 'Nenhum orçamento aqui ainda.'}</Mensagem>}
       {dados && dados.itens.length > 0 && (
         <>
-          <Tabela colunas={[{ titulo: 'Nº (Sankhya)' }, { titulo: 'Data' }, { titulo: 'Instalador' }, { titulo: 'Cliente' }, { titulo: 'Total', alinhar: 'right' }, { titulo: 'Validade' }, { titulo: 'Situação' }]} larguraMinima={760}>
+          <Tabela colunas={[{ titulo: 'Nº' }, { titulo: 'Instalador e cliente' }, { titulo: 'Total', alinhar: 'right' }, { titulo: 'Validade' }, { titulo: 'Situação' }, { titulo: '' }]} larguraMinima={680}>
             {dados.itens.map((o) => (
-              <tr key={o.id} onClick={() => setAbertoId(o.id)} style={{ cursor: 'pointer' }} title="Ver itens e PDF">
+              <tr key={o.id} className="fc-linha" onClick={() => setAbertoId(o.id)} style={{ cursor: 'pointer' }} title="Ver itens e PDF">
                 <Celula>
-                  <strong>{o.nunota ?? `#${o.id}`}</strong> {o.teste && <Selo cor={cores.warning}>TESTE</Selo>}
+                  <strong>{o.numero}</strong> {o.teste && <Selo cor={cores.warning}>TESTE</Selo>}
+                  <div style={{ fontSize: 12, color: cores.textMuted }}>{data(o.criadoEm)}</div>
                 </Celula>
-                <Celula>{data(o.criadoEm)}</Celula>
-                <Celula>{o.instalador ?? '—'}</Celula>
-                <Celula>{o.clienteNome ?? '—'}</Celula>
-                <Celula alinhar="right">{moeda(o.totalNota)}</Celula>
-                <Celula>{data(o.validoAte)}</Celula>
                 <Celula>
-                  <Selo cor={corStatus(o.status)}>{NOMES_STATUS[o.status]}</Selo>
+                  {o.instalador ?? '—'}
+                  {o.clienteNome && <div style={{ fontSize: 12, color: cores.textMuted }}>Cliente: {o.clienteNome}</div>}
+                </Celula>
+                <Celula alinhar="right"><span style={{ whiteSpace: 'nowrap' }}>{moeda(o.totalNota)}</span></Celula>
+                <Celula>{venceu(o) ? <span style={{ color: cores.danger }}>Venceu {data(o.validoAte)}</span> : data(o.validoAte)}</Celula>
+                <Celula><SeloSituacao o={o} /></Celula>
+                <Celula alinhar="right">
+                  {o.pronto && (
+                    <div onClick={(e) => e.stopPropagation()} style={{ display: 'flex', gap: 6, justifyContent: 'flex-end', whiteSpace: 'nowrap' }}>
+                      {o.situacao !== 'CANCELADO' && pode('atendimento.responder') && <Botao variante="secundario" onClick={() => setEnviar(o)}>Enviar</Botao>}
+                      {o.situacao === 'PENDENTE' && <Botao variante="secundario" disabled={mudando !== null} title="Marcar como atendido" onClick={() => mudarSituacao(o, 'ATENDIDO')}>Atendido</Botao>}
+                    </div>
+                  )}
                 </Celula>
               </tr>
             ))}
@@ -138,64 +220,43 @@ export function TelaOrcamentos() {
         </div>
       )}
 
-      {abertoId !== null && <DetalheOrcamento id={abertoId} aoFechar={() => setAbertoId(null)} />}
+      {abertoId !== null && <DetalheOrcamento id={abertoId} ocupado={mudando !== null} aoFechar={() => setAbertoId(null)} aoEnviar={setEnviar} aoMudar={mudarSituacao} />}
+      {enviar && <ModalEnviarOrcamento id={enviar.id} numero={enviar.numero} aoFechar={() => setEnviar(null)} />}
     </Painel>
   );
 }
 
-function DetalheOrcamento({ id, aoFechar }: { id: number; aoFechar: () => void }) {
-  const { cores, avisar } = useUi();
+function DetalheOrcamento({ id, ocupado, aoFechar, aoEnviar, aoMudar }: { id: number; ocupado: boolean; aoFechar: () => void; aoEnviar: (o: Resumo) => void; aoMudar: (o: Resumo, nova: Situacao) => void }) {
+  const { cores } = useUi();
   const { pode } = useSessao();
   const { dados: o, erro } = useDados<Detalhe>(`/api/orcamentos/${id}`);
-  const [reenviando, setReenviando] = useState(false);
-  const motivoSemReenvio = !o
-    ? ''
-    : o.status !== 'ENVIADO'
-      ? 'Só orçamentos enviados podem ser reenviados.'
-      : !o.conversaId
-        ? 'Feito pelo painel: não há conversa de WhatsApp para reenviar.'
-        : !o.arquivo
-          ? 'Orçamento sem PDF.'
-          : !pode('atendimento.responder')
-            ? 'Você não tem permissão para enviar mensagens.'
-            : '';
-  const reenviar = async () => {
-    setReenviando(true);
-    try {
-      await api(`/api/orcamentos/${id}/reenviar`, { corpo: {} });
-      avisar('PDF na fila de envio.', 'ok');
-    } catch (e) {
-      avisar((e as Error).message);
-    } finally {
-      setReenviando(false);
-    }
-  };
   const linha = (rotulo: string, valor: React.ReactNode) => (
     <div style={{ display: 'flex', gap: 8, fontSize: 13, marginBottom: 4 }}>
       <span style={{ color: cores.textMuted, minWidth: 130 }}>{rotulo}</span>
       <span style={{ color: cores.textMain }}>{valor}</span>
     </div>
   );
+  // Convertido ou cancelado no Sankhya: a marca manual não vale mais
+  const podeMudar = o?.pronto && o.status !== 'CONVERTIDO';
   return (
     <Modal
-      titulo={o ? `Orçamento ${o.nunota ? `nº ${o.nunota}` : `#${o.id}`}` : 'Orçamento'}
-      subtitulo={o ? `${NOMES_STATUS[o.status]}${o.teste ? ' · TESTE' : ''}` : undefined}
+      titulo={o ? `Orçamento nº ${o.numero}` : 'Orçamento'}
+      subtitulo={o ? `${NOME_SITUACAO[o.situacao]}${o.teste ? ' · TESTE' : ''}` : undefined}
       aoFechar={aoFechar}
-      largura={720}
+      largura={740}
       rodape={
-        <>
-          {o?.arquivo && (
-            <a href={`/api/arquivos/${o.arquivo.id}`} target="_blank" rel="noreferrer" style={{ textDecoration: 'none' }}>
-              <Botao>Abrir PDF</Botao>
-            </a>
-          )}
-          {o && (
-            <Botao variante="secundario" onClick={reenviar} disabled={reenviando || Boolean(motivoSemReenvio)} title={motivoSemReenvio || undefined}>
-              {reenviando ? 'Reenviando…' : 'Reenviar PDF ao instalador'}
-            </Botao>
-          )}
-          <Botao variante="secundario" onClick={aoFechar}>Fechar</Botao>
-        </>
+        o && (
+          <>
+            {podeMudar && o.status === 'SALVO' && o.situacao !== 'CANCELADO' && <Botao variante="perigo" disabled={ocupado} onClick={() => aoMudar(o, 'CANCELADO')}>Cancelar orçamento</Botao>}
+            {podeMudar && (o.situacao === 'PENDENTE' ? <Botao variante="secundario" disabled={ocupado} onClick={() => aoMudar(o, 'ATENDIDO')}>Marcar atendido</Botao> : <Botao variante="secundario" disabled={ocupado} onClick={() => aoMudar(o, 'PENDENTE')}>Voltar para pendentes</Botao>)}
+            {o.arquivo && (
+              <a href={`/api/arquivos/${o.arquivo.id}`} target="_blank" rel="noreferrer" style={{ textDecoration: 'none' }}>
+                <Botao variante="secundario">Abrir PDF</Botao>
+              </a>
+            )}
+            {o.pronto && o.situacao !== 'CANCELADO' && pode('atendimento.responder') && <Botao onClick={() => aoEnviar(o)}>Enviar por mensagem</Botao>}
+          </>
+        )
       }
     >
       {erro && <Mensagem>{erro}</Mensagem>}
@@ -204,17 +265,25 @@ function DetalheOrcamento({ id, aoFechar }: { id: number; aoFechar: () => void }
         <>
           {o.erro && <div role="alert" style={{ padding: 10, borderRadius: 8, backgroundColor: cores.danger + '14', color: cores.danger, fontSize: 13, marginBottom: 12 }}>Último erro ao gravar: {o.erro}</div>}
           {linha('Instalador', `${o.instalador ?? '—'}${o.codParc ? ` (parceiro ${o.codParc})` : ''}`)}
-          {linha('Cliente', `${o.clienteNome ?? '—'}${o.clienteTelefone ? ` · ${o.clienteTelefone}` : ''}`)}
-          {linha('Criado em', data(o.criadoEm))}
-          {linha('Enviado em', data(o.enviadoEm))}
+          {(o.clienteNome || o.clienteTelefone) && linha('Cliente', [o.clienteNome, o.clienteTelefone].filter(Boolean).join(' · '))}
+          {linha('Feito em', `${data(o.criadoEm)}${o.criadoPor ? ` por ${o.criadoPor}` : o.status === 'SALVO' ? '' : ' pelo WhatsApp'}`)}
+          {o.tabelaNome && linha('Tabela de preço', o.tabelaNome)}
           {linha('Válido até', data(o.validoAte))}
+          {o.atendidoEm && linha('Atendido em', data(o.atendidoEm))}
           {o.codEmp && linha('Empresa (CODEMP)', o.codEmp)}
           <div style={{ marginTop: 12 }}>
-            <Tabela colunas={[{ titulo: 'Código' }, { titulo: 'Descrição' }, { titulo: 'Qtd.', alinhar: 'right' }, { titulo: 'Unitário', alinhar: 'right' }, { titulo: 'Total', alinhar: 'right' }]} larguraMinima={560}>
+            <Tabela colunas={[{ titulo: 'Produto' }, { titulo: 'Qtd.', alinhar: 'right' }, { titulo: 'Unitário', alinhar: 'right' }, { titulo: 'Total', alinhar: 'right' }]} larguraMinima={560}>
               {o.itens.map((i) => (
                 <tr key={i.codProd}>
-                  <Celula>{i.codProd}</Celula>
-                  <Celula>{i.descricao}</Celula>
+                  <Celula>
+                    <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
+                      <FotoProduto codigo={i.codProd} nome={i.descricao} lado={40} />
+                      <div>
+                        {i.descricao}
+                        <div style={{ fontSize: 12, color: cores.textMuted }}>Cód. {i.codProd}</div>
+                      </div>
+                    </div>
+                  </Celula>
                   <Celula alinhar="right">{quantidade(i.quantidade)}{i.unidade ? ` ${i.unidade}` : ''}</Celula>
                   <Celula alinhar="right">{moeda(i.precoUnitario)}</Celula>
                   <Celula alinhar="right">{moeda(i.total)}</Celula>
@@ -222,8 +291,7 @@ function DetalheOrcamento({ id, aoFechar }: { id: number; aoFechar: () => void }
               ))}
             </Tabela>
           </div>
-          <div style={{ textAlign: 'right', fontSize: 15, fontWeight: 700, marginTop: 10, color: cores.textMain }}>Total: {moeda(o.totalNota)}</div>
-          {motivoSemReenvio && <p style={{ fontSize: 11, color: cores.textMuted, textAlign: 'right', margin: '6px 0 0' }}>Reenviar PDF: {motivoSemReenvio}</p>}
+          <div className="fc-num" style={{ textAlign: 'right', fontSize: 16, fontWeight: 700, marginTop: 10, color: cores.textMain }}>Total: {moeda(o.totalNota)}</div>
         </>
       )}
     </Modal>

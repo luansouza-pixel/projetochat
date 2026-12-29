@@ -1,8 +1,10 @@
 import type { NextApiRequest } from 'next';
 import { ErroHttp, inteiroOpcional, texto } from './api';
+import { lerArquivo } from './arquivos/armazenamento';
 import { lerTipo } from './autorizados';
 import { registrarEventoSistema } from './conversas';
 import { garantirDaEmpresa } from './dados';
+import { imagemSegura } from './orcamento/imagemPdf';
 import { prisma } from './prisma';
 import { chaveTelefone, normalizarTelefone } from './telefone';
 
@@ -42,6 +44,19 @@ export async function encerrarConversasDoNumero(empresaId: number, numero: { tel
   }
 }
 
+const LIMITE_LOGO = 2 * 1024 * 1024;
+
+/** Logo do instalador: JPG ou PNG (os formatos que o PDF aceita) da própria empresa. null tira a logo. */
+async function lerLogo(valor: unknown, empresaId: number): Promise<number | null | undefined> {
+  const id = inteiroOpcional(valor, 'Logo');
+  if (!id) return id;
+  const arquivo = await prisma.arquivo.findFirst({ where: { id, empresaId, mensagens: { none: {} }, mensagensInternas: { none: {} }, orcamentos: { none: {} } } });
+  if (!arquivo || !['image/jpeg', 'image/png'].includes(arquivo.mime) || arquivo.tamanho > LIMITE_LOGO) throw new ErroHttp(400, 'A logo precisa ser uma imagem JPG ou PNG de até 2 MB.');
+  const dados = await lerArquivo(arquivo).catch(() => null);
+  if (!dados || !imagemSegura(dados)) throw new ErroHttp(400, 'Não foi possível abrir esta imagem. Salve a logo de novo como JPG ou PNG comum e tente outra vez.');
+  return id;
+}
+
 /** Valida o corpo de criação/edição. Com `parcial`, campos ausentes ficam undefined. */
 export async function lerDadosAutorizado(req: NextApiRequest, empresaId: number, parcial: boolean) {
   const b = req.body ?? {};
@@ -69,6 +84,8 @@ export async function lerDadosAutorizado(req: NextApiRequest, empresaId: number,
     vendedorId,
     filialId,
     observacao: b.observacao === null ? null : texto(b.observacao, { max: 500, nome: 'Observação' }),
+    endereco: b.endereco === null ? null : texto(b.endereco, { max: 200, nome: 'Endereço' }),
+    logoArquivoId: await lerLogo(b.logoArquivoId, empresaId),
     ativo: typeof b.ativo === 'boolean' ? b.ativo : undefined,
     /** Pode usar o passo de orçamento enquanto a Integração ERP está em modo de teste */
     testador: typeof b.testador === 'boolean' ? b.testador : undefined,

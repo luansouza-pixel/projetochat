@@ -159,6 +159,7 @@ model Usuario {
   auditoria       Auditoria[]
   autorizados     NumeroAutorizado[]
   arquivos        Arquivo[]
+  orcamentos      Orcamento[]
 }
 
 model UsuarioFilial {
@@ -375,11 +376,19 @@ model Arquivo {
   mensagens         Mensagem[]
   mensagensInternas MensagemInterna[]
   orcamentos        Orcamento[]
+  logosDe           NumeroAutorizado[]
 
   @@index([empresaId, criadoEm])
 }
 
 /// Orçamento feito pelo WhatsApp. RASCUNHO = carrinho; ENVIANDO = reservado para gravar no Sankhya (evita duplicar)
+/// Acompanhamento pela equipe (manual, até a integração com o ERP)
+enum SituacaoOrcamento {
+  PENDENTE
+  ATENDIDO
+  CANCELADO
+}
+
 enum StatusOrcamento {
   RASCUNHO
   ENVIANDO
@@ -388,6 +397,8 @@ enum StatusOrcamento {
   CONVERTIDO
   EXPIRADO
   CANCELADO
+  /// Feito no painel: preços lidos do ERP e guardados aqui, sem nota no Sankhya
+  SALVO
 }
 
 /// Espelho local do orçamento gravado no Sankhya (CACSP.incluirNota). Totais e preços são os devolvidos pelo Sankhya.
@@ -405,6 +416,11 @@ model Orcamento {
   clienteNome        String?
   clienteTelefone    String?
   status             StatusOrcamento @default(RASCUNHO)
+  situacao           SituacaoOrcamento @default(PENDENTE)
+  atendidoEm         DateTime?
+  /// Tabela de preço usada (só nos feitos no painel)
+  tabelaNome         String?
+  criadoPorId        Int?
   totalProdutos      Decimal?        @db.Decimal(14, 2)
   totalNota          Decimal?        @db.Decimal(14, 2)
   validoAte          DateTime?
@@ -420,10 +436,12 @@ model Orcamento {
   numeroAutorizado NumeroAutorizado? @relation(fields: [numeroAutorizadoId], references: [id], onDelete: SetNull)
   conversa         Conversa?         @relation(fields: [conversaId], references: [id], onDelete: SetNull)
   arquivo          Arquivo?          @relation(fields: [arquivoId], references: [id], onDelete: SetNull)
+  criadoPor        Usuario?          @relation(fields: [criadoPorId], references: [id], onDelete: SetNull)
   itens            OrcamentoItem[]
 
   @@unique([empresaId, nunota])
   @@index([empresaId, status, criadoEm])
+  @@index([empresaId, situacao, criadoEm])
   @@index([numeroAutorizadoId, status])
 }
 
@@ -509,12 +527,16 @@ model NumeroAutorizado {
   testador         Boolean        @default(false)
   /// Assistente de IA responde o que este número escrever (passo "assistente" do fluxo)
   assistente       Boolean        @default(false)
+  /// Endereço e logo do instalador, no topo do PDF de orçamento
+  endereco         String?
+  logoArquivoId    Int?
   criadoEm         DateTime       @default(now())
   atualizadoEm     DateTime       @updatedAt
 
   empresa  Empresa     @relation(fields: [empresaId], references: [id], onDelete: Cascade)
   vendedor Usuario?    @relation(fields: [vendedorId], references: [id], onDelete: SetNull)
   filial   Filial?     @relation(fields: [filialId], references: [id], onDelete: SetNull)
+  logo     Arquivo?    @relation(fields: [logoArquivoId], references: [id], onDelete: SetNull)
   eventos  EventoBot[]
   orcamentos Orcamento[]
 
