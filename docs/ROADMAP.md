@@ -101,6 +101,7 @@ O banco precisa estar em **UTF8** (mensagens trazem emojis). O Postgres local cr
   - **Ctrl + K** em qualquer tela: consulta código, nome, preço e saldo no ERP.
   - **Conversa:** copiar protocolo, Pausar/Retomar bot, transferir também do bot e da fila; botões Produto (texto com o preço da tabela do cliente, para revisar), Orçamento PDF (só os já gravados) e Respostas.
   - **Respostas rápidas:** `/` no campo de mensagem; cadastro em Configurações → WhatsApp e chats.
+- **Canal QR Code (testes):** quem escreve sem cadastro aparece em Mensagens só com nome e telefone (memória do painel, 24 h, sem resposta e sem gravar), com **Cadastrar e atender** ou **Ignorar** (permissão `acesso.autorizados`). A lista de canais mostra a conexão real.
 - **Menu de Configurações reorganizado (dez/2026):** grupos **Conta**, **Empresa** (empresas, filiais, usuários, perfis, departamentos), **WhatsApp e chats** (canais, números autorizados, fluxo do bot) e **Integrações** (ERP) — `lib/menuConfiguracoes.ts`.
 - API para a aplicação secundária (`/api/integracao/produtos`, `/api/integracao/estoque`): carga em lote com upsert por SKU e código de filial, validação linha a linha, registro em `Sincronizacao` (aceitos/rejeitados/erros) e tela de conferência.
 - Catálogo no painel: produtos, categorias, preço, saldo por filial (quantidade − reservado = disponível).

@@ -43,7 +43,7 @@ type Sessao = {
   abrindo?: Promise<void>;
 };
 
-type Config = { fabrica?: FabricaSocket; pastaBase: string; esperaReconexaoMs: (tentativa: number) => number };
+type Config = { fabrica?: FabricaSocket; apagarPasta?: (pasta: string) => Promise<void>; pastaBase: string; esperaReconexaoMs: (tentativa: number) => number };
 
 const global = globalThis as unknown as { __sessoesWhatsApp?: Map<number, Sessao>; __configSessoesWhatsApp?: Config };
 const sessoes = (global.__sessoesWhatsApp ??= new Map());
@@ -72,13 +72,31 @@ export function socketConectado(canalId: number): SocketWhatsApp | null {
   return s?.estado.status === 'CONECTADO' && s.sock ? s.sock : null;
 }
 
+// Logo depois de conectar, a biblioteca ainda grava o histórico na pasta: apagar pode falhar (ENOTEMPTY)
+const apagarPastaDoDisco = (pasta: string) => rm(pasta, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+
+/** Apaga a sessão salva. Se não der agora, tenta mais uma vez depois: uma falha aqui não pode impedir a desconexão. */
+async function apagarSessao(canalId: number): Promise<void> {
+  const apagar = config.apagarPasta ?? apagarPastaDoDisco;
+  try {
+    await apagar(pastaDoCanal(canalId));
+  } catch (erro) {
+    registrarErro('apagar sessão (nova tentativa em 1 minuto)')(erro);
+    setTimeout(() => {
+      if (!sessoes.has(canalId)) apagar(pastaDoCanal(canalId)).catch(registrarErro('apagar sessão'));
+    }, 60_000).unref();
+  }
+}
+
+const temCredencial = (canalId: number) => existsSync(path.join(pastaDoCanal(canalId), 'creds.json'));
+
 /** Abre (ou reaproveita) a sessão do canal. O QR Code aparece em estadoConexao(). */
 export async function conectar(canalId: number): Promise<EstadoConexao> {
   const atual = sessoes.get(canalId);
   if (atual && !atual.encerrada && (atual.sock || atual.abrindo || atual.timer)) return atual.estado;
   const sessao: Sessao = { canalId, estado: { status: 'CONECTANDO' }, encerrada: false, tentativas: 0 };
   sessoes.set(canalId, sessao);
-  await abrir(sessao);
+  await abrir(sessao, true);
   return sessao.estado;
 }
 
@@ -101,15 +119,15 @@ export async function desconectar(canalId: number): Promise<void> {
     }
     sessoes.delete(canalId);
   }
-  await rm(pastaDoCanal(canalId), { recursive: true, force: true });
   await marcarCanal(canalId, 'DESCONECTADO');
+  await apagarSessao(canalId);
 }
 
 /** Ao subir o painel: reconecta os canais QR Code ativos que têm sessão salva. */
 export async function reconectarSalvas(): Promise<void> {
   const canais = await prisma.canal.findMany({ where: { provedor: 'WHATSAPP_QRCODE', ativo: true }, select: { id: true } });
   for (const { id } of canais) {
-    if (existsSync(pastaDoCanal(id))) await conectar(id).catch(registrarErro(`reconectar canal ${id}`));
+    if (temCredencial(id)) await conectar(id).catch(registrarErro(`reconectar canal ${id}`));
   }
 }
 
@@ -127,8 +145,10 @@ export function encerrarSessoesEmMemoria() {
   sessoes.clear();
 }
 
-async function abrir(sessao: Sessao) {
+async function abrir(sessao: Sessao, primeiraVez = false) {
   sessao.abrindo = (async () => {
+    // Restos de uma sessão encerrada (sem a credencial) atrapalhariam o novo QR Code
+    if (primeiraVez && existsSync(pastaDoCanal(sessao.canalId)) && !temCredencial(sessao.canalId)) await apagarSessao(sessao.canalId);
     const fabrica = config.fabrica ?? (await import('./baileys')).fabricaBaileys;
     const { sock, salvarCredenciais } = await fabrica(pastaDoCanal(sessao.canalId));
     if (sessao.encerrada) {
@@ -173,9 +193,9 @@ async function tratarConexao(sessao: Sessao, sock: SocketWhatsApp, u: Atualizaca
     if (u.lastDisconnect?.error?.output?.statusCode === 401) {
       // Saiu pelo celular (Aparelhos conectados → Desconectar): a sessão salva não vale mais
       sessao.encerrada = true;
-      await rm(pastaDoCanal(sessao.canalId), { recursive: true, force: true });
-      sessoes.delete(sessao.canalId);
       await marcarCanal(sessao.canalId, 'DESCONECTADO');
+      await apagarSessao(sessao.canalId);
+      sessoes.delete(sessao.canalId);
       return;
     }
     if (u.lastDisconnect?.error?.output?.statusCode === 408 && sessao.estado.status === 'AGUARDANDO_QR') {
@@ -203,6 +223,8 @@ async function tratarMensagens(canalId: number, evento: { type?: string; message
   if (!canal || !canal.ativo || canal.provedor !== 'WHATSAPP_QRCODE') return;
   for (const m of evento.messages) {
     const entrada = lerMensagemBaileys(m, new Date());
+    // Sem dados da pessoa no registro: só para saber que chegou algo que o painel não consegue atender
+    if (!entrada && m.message && !m.key.fromMe && m.key.remoteJid?.endsWith('@lid')) console.warn('[whatsapp-qrcode] mensagem sem telefone identificável: não entrou no atendimento');
     if (entrada) await receberMensagem(canal, entrada, new Date(), provedorDoCanal(canal));
   }
 }

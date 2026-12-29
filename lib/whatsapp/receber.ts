@@ -7,6 +7,7 @@ import { executarFluxo, fluxoDoCanal } from '../fluxo/executar';
 import { prisma } from '../prisma';
 import { chaveTelefone } from '../telefone';
 import { enfileirar } from './fila';
+import { esquecerNaoCadastrado, guardarNaoCadastrado } from './naoCadastrados';
 import type { ProvedorWhatsApp } from './provedor';
 import { textoDaEntrada, type MensagemEntrada, type StatusEntrega } from './tipos';
 
@@ -57,6 +58,20 @@ export function receberMensagem(canal: Canal, msg: MensagemEntrada, agora: Date,
   return emSerie(`${canal.empresaId}:${chaveTelefone(msg.de)}`, () => processarRecebida(canal, msg, agora, provedor));
 }
 
+/**
+ * Mensagens que esperavam o cadastro do número (canal QR Code): todas entram na conversa,
+ * mas só a última passa pelo fluxo, para o bot não responder uma vez a cada mensagem antiga.
+ */
+export function receberGuardadas(canal: Canal, msgs: MensagemEntrada[], agora: Date, provedor: ProvedorWhatsApp): Promise<void> {
+  const ultima = msgs[msgs.length - 1];
+  return emSerie(`${canal.empresaId}:${chaveTelefone(ultima.de)}`, async () => {
+    const telefoneChave = chaveTelefone(ultima.de);
+    const autorizado = await prisma.numeroAutorizado.findUniqueOrThrow({ where: { empresaId_telefoneChave: { empresaId: canal.empresaId, telefoneChave } } });
+    for (const msg of msgs.slice(0, -1)) await gravarEntrada(canal, autorizado, msg, msg.recebidaEm, provedor);
+    await processarRecebida(canal, ultima, agora, provedor);
+  });
+}
+
 async function processarRecebida(canal: Canal, msg: MensagemEntrada, agora: Date, provedor: ProvedorWhatsApp): Promise<void> {
   // Idempotência: o provedor reenvia o mesmo evento quando não recebe 200 a tempo
   if (await prisma.mensagem.findUnique({ where: { externoId: msg.wamid }, select: { id: true } })) return;
@@ -70,12 +85,17 @@ async function processarRecebida(canal: Canal, msg: MensagemEntrada, agora: Date
 
   if (!autorizado || !autorizado.ativo) {
     // WhatsApp comum de teste (QR Code) costuma ser um número pessoal: quem não está cadastrado
-    // (amigos, família) não recebe recusa e nada dele é gravado
-    if (canal.provedor === 'WHATSAPP_QRCODE') return;
+    // (amigos, família) não recebe recusa e nada dele é gravado. Fica só em memória, para o gestor
+    // cadastrar pela lista de conversas; quem foi desativado de propósito nem aparece lá
+    if (canal.provedor === 'WHATSAPP_QRCODE') {
+      if (!autorizado) guardarNaoCadastrado(canal, msg);
+      return;
+    }
     await recusar(empresaId, telefoneChave, autorizado?.id, msg, agora, provedor);
     return;
   }
 
+  esquecerNaoCadastrado(canal.id, msg.de);
   const conversaId = await gravarEntrada(canal, autorizado, msg, agora, provedor);
   if (conversaId === null) return; // mensagem repetida gravada por outra requisição em paralelo
 

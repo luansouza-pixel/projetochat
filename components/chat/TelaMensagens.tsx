@@ -7,6 +7,7 @@ import { AreaConversa } from './AreaConversa';
 import { AssistenteProdutos } from './AssistenteProdutos';
 import { ChatInterno } from './ChatInterno';
 import { Avatar, SelosConversa } from './Identidade';
+import { NaoCadastrados } from './NaoCadastrados';
 import type { ConversaLista, UsuarioResumo } from './tipos';
 
 type Aba = 'ATIVO' | 'FILA' | 'INTERNO';
@@ -140,6 +141,15 @@ export function TelaMensagens({ aoConsultar }: { aoConsultar: () => void }) {
           )}
 
           <div style={{ flex: 1, overflowY: 'auto' }}>
+            {!isInterno && pode('acesso.autorizados') && (
+              <NaoCadastrados
+                aoCadastrar={({ conversaId, status }) => {
+                  setAba(status === 'FILA' ? 'FILA' : 'ATIVO');
+                  setSelecionadoId(conversaId);
+                  lista.recarregar();
+                }}
+              />
+            )}
             {lista.erro && !isInterno && <p style={{ color: cores.danger, fontSize: 13, padding: 16 }}>{lista.erro}</p>}
             {itens.length === 0 && !lista.carregando && !usuarios.carregando && !lista.erro && (
               <p style={{ textAlign: 'center', color: cores.textMuted, marginTop: 40, fontSize: 13 }}>

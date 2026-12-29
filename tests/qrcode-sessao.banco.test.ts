@@ -1,5 +1,5 @@
 import { EventEmitter } from 'events';
-import { existsSync, mkdirSync, mkdtempSync } from 'fs';
+import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import path from 'path';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
@@ -18,6 +18,7 @@ import {
   type SocketWhatsApp,
 } from '../lib/whatsapp/qrcode/sessao';
 import { cifrar } from '../lib/cripto';
+import handlerCanais from '../pages/api/canais';
 import handlerCanal from '../pages/api/canais/[id]';
 import handlerQrcode from '../pages/api/canais/[id]/qrcode';
 import { autorizarNumero, chamarRota, criarEmpresaTeste, limparBanco, sessaoAdmin } from './banco';
@@ -59,7 +60,7 @@ beforeEach(async () => {
     sockets.push(sock);
     return { sock, salvarCredenciais: async () => {} };
   });
-  configurarSessoes({ fabrica, pastaBase: mkdtempSync(path.join(tmpdir(), 'qrcode-teste-')), esperaReconexaoMs: () => 0 });
+  configurarSessoes({ fabrica, apagarPasta: undefined, pastaBase: mkdtempSync(path.join(tmpdir(), 'qrcode-teste-')), esperaReconexaoMs: () => 0 });
   ({ empresaId, canalId } = await criarEmpresaTeste());
   await prisma.canal.update({ where: { id: canalId }, data: { provedor: 'WHATSAPP_QRCODE', credenciais: {} } });
 });
@@ -171,6 +172,32 @@ describe('sessão do WhatsApp por QR Code', () => {
     expect(estadoConexao(canalId).status).toBe('DESCONECTADO');
   });
 
+  test('a pasta da sessão não pôde ser apagada: desconecta mesmo assim e não mente o status', async () => {
+    await conectado();
+    const apagarPasta = vi.fn().mockRejectedValue(new Error('ENOTEMPTY'));
+    configurarSessoes({ apagarPasta });
+    await desconectar(canalId);
+    expect(apagarPasta).toHaveBeenCalled();
+    expect(estadoConexao(canalId).status).toBe('DESCONECTADO');
+    expect((await prisma.canal.findUniqueOrThrow({ where: { id: canalId } })).status).toBe('DESCONECTADO');
+  });
+
+  test('restos de uma sessão sem credencial são apagados antes de conectar de novo', async () => {
+    const resto = path.join(pastaDoCanal(canalId), 'message-antiga.json');
+    mkdirSync(pastaDoCanal(canalId), { recursive: true });
+    writeFileSync(resto, '{}');
+    await conectar(canalId);
+    expect(existsSync(resto)).toBe(false);
+  });
+
+  test('sessão com credencial é mantida ao conectar', async () => {
+    const credencial = path.join(pastaDoCanal(canalId), 'creds.json');
+    mkdirSync(pastaDoCanal(canalId), { recursive: true });
+    writeFileSync(credencial, '{}');
+    await conectar(canalId);
+    expect(existsSync(credencial)).toBe(true);
+  });
+
   test('status de entrega atualiza a mensagem enviada', async () => {
     const sock = await conectado();
     await autorizarNumero(empresaId, INSTALADOR);
@@ -252,6 +279,14 @@ describe('rota da conexão por QR Code', () => {
     await conectado();
     const r = await chamar('GET');
     expect(r.corpo).toMatchObject({ status: 'CONECTADO', numero: '5511999990000', qr: null, divergente: true });
+  });
+
+  test('a lista de canais mostra a conexão de verdade, não a última gravada', async () => {
+    await prisma.canal.update({ where: { id: canalId }, data: { status: 'CONECTADO' } });
+    const r = await chamarRota(handlerCanais, { metodo: 'GET', token });
+    expect(r.corpo).toMatchObject([{ id: canalId, status: 'DESCONECTADO' }]);
+    await conectado();
+    expect((await chamarRota(handlerCanais, { metodo: 'GET', token })).corpo).toMatchObject([{ status: 'CONECTADO' }]);
   });
 
   test('desconectar pela rota encerra a sessão', async () => {

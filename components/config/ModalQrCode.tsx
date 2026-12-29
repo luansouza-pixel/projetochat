@@ -115,7 +115,7 @@ export function ModalQrCode({ canal, aoFechar }: { canal: { id: number; nome: st
       )}
       {status === 'CONECTADO' && (
         <p style={{ fontSize: 12, color: cores.textMuted, marginBottom: 0 }}>
-          Mensagens de números cadastrados em Números autorizados entram no atendimento. As demais (amigos, família, grupos) são ignoradas e não ficam gravadas.
+          Quem está em Números autorizados entra direto no atendimento. Os demais aparecem em Mensagens só com nome e telefone, sem receber resposta nem ficar gravados, até você cadastrar. Grupos são ignorados. Teste escrevendo de outro celular: mensagens enviadas pelo próprio número conectado não entram.
         </p>
       )}
     </Modal>
